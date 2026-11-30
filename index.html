@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CelV2 — Windows 向けの AV2 エンコーダ</title>
+<meta name="description" content="CelV2 は Windows 向けの実験的な AV2（AVM）エンコーダです。Vulkan の GPU で動きを探し、AVM v1.0.0 のデコーダとビット単位で一致するストリームを書き出します。日本語の GUI と AviUtl2 の出力プラグインがあります。">
+<meta name="keywords" content="AV2, AVM, AV2 エンコーダ, AV2 encoder, AviUtl2, AviUtl, 動画エンコーダ, Vulkan, GPU, Windows, CelV2">
+<link rel="canonical" href="https://stou-1.github.io/celv2/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="CelV2 — Windows 向けの AV2 エンコーダ">
+<meta property="og:description" content="実験的な AV2（AVM）エンコーダ。GPU（Vulkan）で高速化、AVM v1.0.0 とビット単位で一致、日本語 GUI と AviUtl2 プラグイン付き。">
+<meta property="og:url" content="https://stou-1.github.io/celv2/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CelV2",
+  "alternateName": "CelV2 AV2 encoder",
+  "description": "Experimental AV2 (AVM) video encoder for Windows. A Vulkan GPU searches motion and scores candidates; the CPU makes the final rate-distortion choices. Streams decode bit-exactly with the AVM v1.0.0 decoder. Includes a Japanese GUI and an AviUtl2 output plugin. Its code is 100% AI-written (Anthropic's Claude).",
+  "applicationCategory": "MultimediaApplication",
+  "applicationSubCategory": "Video encoder",
+  "operatingSystem": "Windows 10, Windows 11 (64-bit)",
+  "softwareVersion": "0.4.0",
+  "url": "https://stou-1.github.io/celv2/",
+  "downloadUrl": "https://github.com/Stou-1/celv2/releases",
+  "codeRepository": "https://github.com/Stou-1/celv2",
+  "isAccessibleForFree": true,
+  "inLanguage": ["ja", "en"],
+  "author": { "@type": "Person", "name": "Stou", "url": "https://github.com/Stou-1" }
+}
+</script>
+<style>
+/* Layout: one readable column, a facts strip, tables for numbers; no external assets */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #17202c; --muted: #5a6575; --line: #d8dde5; --accent: #2f6fb5;
+  --sans: "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --mono: "Consolas", "Cascadia Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121619; --panel: #1a2026; --ink: #e5e9ee; --muted: #9aa5b3; --line: #2b333d; --accent: #6ea7e8; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.75; }
+main { max-width: 820px; margin: 0 auto; padding: 32px max(16px, env(safe-area-inset-left, 0px)) 56px max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 2rem; margin: 0 0 4px; }
+h2 { font-size: 1.25rem; margin: 36px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 1.02rem; margin: 20px 0 6px; }
+p, li { max-width: 68ch; }
+.lead { font-size: 1.08rem; }
+.sub { color: var(--muted); margin: 0 0 18px; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; padding: 0; list-style: none; }
+.facts li { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: .9rem; }
+.cta { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 9px 18px; border-radius: 8px; font-weight: 600; margin-right: 10px; }
+.cta.sec { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+a { color: var(--accent); }
+.tablebox { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .93rem; background: var(--panel); }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+code { font-family: var(--mono); font-size: .92em; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.note { color: var(--muted); font-size: .9rem; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; margin: 8px 0; }
+summary { cursor: pointer; font-weight: 600; }
+footer { color: var(--muted); font-size: .85rem; margin-top: 40px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CelV2</h1>
+  <p class="sub">Windows 向けの実験的な AV2 エンコーダ / An experimental AV2 encoder for Windows</p>
+
+  <p class="lead">CelV2 は、次世代の動画規格 AV2（参照実装 AVM）で動画を圧縮するエンコーダです。動きの探索と候補の採点を GPU（Vulkan）で行い、最終の選択を CPU が行います。書き出したストリームは、AVM v1.0.0 のデコーダとビット単位で一致します。日本語の GUI と、AviUtl2 の出力プラグインがあります。</p>
+  <p class="lead"><strong>コードは 100% AI 製です。</strong>CelV2 自身のコードと文書は、すべて AI（Anthropic の Claude。Claude Code を使用）が書きました。手で書いた行はありません。作者は目標を決め、判断をしました。</p>
+
+  <ul class="facts">
+    <li>AV2（AVM v1.0.0 準拠）</li><li>Windows 10 / 11（64 bit）</li><li>GPU: Vulkan</li><li>日本語 GUI</li><li>AviUtl2 プラグイン</li><li>無料・オープンソース</li>
+  </ul>
+
+  <p><a class="cta" href="https://github.com/Stou-1/celv2/releases">ダウンロード（Releases）</a><a class="cta sec" href="https://github.com/Stou-1/celv2">ソースコード</a></p>
+
+  <h2>v0.4.0 の主な変更</h2>
+  <ul>
+    <li><strong>速いプリセット（<code>--preset fast</code>、GUI の「速い」）:</strong> 1080p で v0.3.0 の 0.85〜0.92 倍の時間、同じ画質で約 5.4% 小さく（BD-rate、PSNR-YUV）。</li>
+    <li><strong>既定の圧縮:</strong> v0.3.0 より約 12.7% 小さく（BD-rate、PSNR-YUV）、時間は v0.3.0 の約 3.4〜4.7 倍。実写では NEAR_NEARMV とオプティカルフローの補正を使う形が既定になりました（アニメの設定では使いません）。</li>
+    <li><strong>処理時間の測定（<code>--profile</code>）:</strong> GUI の詳細ウインドウと AviUtl2 の情報ウインドウに、段階ごとの処理時間を出せます。</li>
+    <li>AviUtl2 プラグインに「速い」を追加。</li>
+  </ul>
+
+  <h2>数字（正直な比較）</h2>
+  <div class="tablebox"><table>
+    <tr><th>比較（120 フレーム、8 素材、同じ画質での大きさ）</th><th>YUV</th><th>速度（1080p）</th></tr>
+    <tr><td>fast 対 v0.3.0</td><td class="n">−5.4%</td><td class="n">0.85〜0.92 倍の時間</td></tr>
+    <tr><td>既定 対 v0.3.0</td><td class="n">−12.7%</td><td class="n">約 3.4〜4.7 倍の時間</td></tr>
+    <tr><td>既定 対 SVT-AV1（preset 0）</td><td class="n">+17.2%（CelV2 のほうが大きい）</td><td class="n">—</td></tr>
+  </table></div>
+  <p class="note">BD-rate はマイナスほど小さい。素材はアニメ 5 本と実写 3 本。SVT-AV1 との差はまだ大きく、縮めるのがこれからの課題です。</p>
+
+  <h2>動作環境</h2>
+  <ul>
+    <li>Windows 10 または 11（64 bit）、AVX2 対応の CPU</li>
+    <li>速度のためには Vulkan 対応の GPU（RTX 5090 と Intel Arc Pro B50 で確認）。GPU がなければ CPU だけで動きますが、ずっと遅くなります。</li>
+    <li>ffmpeg（ffmpeg.exe と ffprobe.exe）が必要です（同梱していません）。音声付きの MP4 には MP4Box（GPAC）を使います（任意）。</li>
+  </ul>
+
+  <h2>使い方</h2>
+  <h3>GUI</h3>
+  <p>zip を展開して <code>CelV2Gui.exe</code> を起動し、入力の動画を選びます。内容（アニメ / 実写）と速度（速い / 標準 / とても遅い）を選んで書き出します。</p>
+  <h3>AviUtl2</h3>
+  <p><a href="https://github.com/Stou-1/celv2-aviutl2">celv2-aviutl2</a> の出力プラグインを入れると、AviUtl2 から AV2 で書き出せます。</p>
+  <h3>コマンドライン</h3>
+  <p><code>celv2enc -i in.y4m -o out.ivf --qindex 130</code>（アニメは <code>--tune animation</code>、速さ優先は <code>--preset fast</code>）</p>
+
+  <h2>よくある質問</h2>
+  <details><summary>AV2 とは何ですか？</summary><p>AOMedia が開発中の次世代の動画規格で、AV1 の後継です。規格はまだ確定していないため、CelV2 の出力が将来の AV2 デコーダで再生できる保証はありません。</p></details>
+  <details><summary>再生するには？</summary><p>AVM のデコーダ（avmdec）か、dav2d（upstream の main 6eaca3c 以降）で再生・変換できます。一般の動画プレイヤーはまだ AV2 に対応していません。</p></details>
+  <details><summary>AOMedia の公式ソフトですか？</summary><p>いいえ。CelV2 は個人の独立したプロジェクトで、Alliance for Open Media とは関係がなく、承認も受けていません。</p></details>
+  <details><summary>AI が書いたのですか？</summary><p>はい。CelV2 自身のコード（エンコーダ、GPU のシェーダ、GUI、テスト、ツール）は 100% AI（Anthropic の Claude。Claude Code を使用）が書きました。作者は目標を決め、判断をしました。AVM などの第三者のコードは、それぞれの作者とライセンスのままです。</p></details>
+  <details><summary>費用やライセンスは？</summary><p>無料です。ライセンスはリポジトリの LICENSE を見てください。AVM などの同梱物のライセンスも zip に入っています。</p></details>
+
+  <h2 lang="en">In English</h2>
+  <p lang="en">CelV2 is an experimental AV2 (AVM) video encoder for Windows. A Vulkan GPU searches motion and scores candidates, and the CPU makes the final rate-distortion choices. Its streams decode bit-exactly with the AVM v1.0.0 decoder. It ships with a Japanese GUI and an AviUtl2 output plugin. v0.4.0's fast preset encodes 1080p in 0.85–0.92x v0.3.0's time and about 5.4% smaller (BD-rate, PSNR-YUV); the default is about 12.7% smaller than v0.3.0 but takes about 3.4–4.7x its time. Against SVT-AV1 preset 0 it is still 17.2% larger (BD-rate, PSNR-YUV). CelV2 is not affiliated with or endorsed by the Alliance for Open Media.</p>
+
+  <footer>CelV2 — <a href="https://github.com/Stou-1/celv2">github.com/Stou-1/celv2</a></footer>
+</main>
+</body>
+</html>

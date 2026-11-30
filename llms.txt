@@ -1,0 +1,19 @@
+# CelV2
+
+> CelV2 is an experimental AV2 (AVM) video encoder for Windows, made by an individual developer (GitHub: Stou-1). Its code is 100% AI-written (Anthropic's Claude, through Claude Code); no line was written by hand. A Vulkan GPU searches motion and scores candidates; the CPU makes the final rate-distortion choices. Streams decode bit-exactly with the AVM v1.0.0 decoder. It includes a Japanese GUI and an AviUtl2 output plugin. It is not affiliated with or endorsed by the Alliance for Open Media. AV2 is not final, so streams may not play in future AV2 decoders.
+
+## Facts
+- Latest version: 0.4.0 (Windows 10/11 64-bit, AVX2 CPU; a Vulkan GPU for speed, tested on RTX 5090 and Arc Pro B50; ffmpeg required, not bundled)
+- `--preset fast` (GUI 「速い」): 1080p in 0.85-0.92x v0.3.0's time, about 5.4% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources)
+- Default vs v0.3.0: about 12.7% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources), about 3.4-4.7x v0.3.0's time
+- Against SVT-AV1 preset 0, CelV2's default is still 17.2% larger at equal PSNR-YUV
+- Decoders that play CelV2 output: AVM's avmdec, dav2d
+- Code: 100% AI-written by Anthropic's Claude (Claude Code); third-party code (AVM and others) keeps its own authors
+
+## Links
+- [Repository](https://github.com/Stou-1/celv2)
+- [Releases / download](https://github.com/Stou-1/celv2/releases)
+- [AviUtl2 output plugin](https://github.com/Stou-1/celv2-aviutl2)
+
+## 日本語
+CelV2 は Windows 向けの実験的な AV2 エンコーダです。GPU（Vulkan）で動きを探し、AVM v1.0.0 のデコーダとビット単位で一致するストリームを書き出します。日本語の GUI と AviUtl2 の出力プラグインがあります。コードは 100% AI（Anthropic の Claude）が書いたものです。
