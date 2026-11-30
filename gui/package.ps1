@@ -2,14 +2,31 @@
 # Needs build\celv2enc.exe and av2_mux.exe in -Av2MuxDir (default $env:AV2MUX_DIR), built from av2-tools with
 # third_party\av2-tools\av2-tools-celv2.patch and av2-tools-lr-fix.patch. This script only copies build\celv2enc.exe: rebuild it first
 # (scripts\build.ps1). The SHA256 and time of both exes are printed at the end. Exit code 1 on any missing file.
+# -CrtDir: the x64 CRT redist folder; default: the default redist version's of $env:CELV2_VS, else of the newest Visual
+# Studio with the C++ x64 tools (vswhere, as scripts\env.ps1).
 param(
     [string]$Av2MuxDir = $env:AV2MUX_DIR,
-    [string]$CrtDir = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT'
+    [string]$CrtDir
 )
 $ErrorActionPreference = 'Stop'
 $gui = $PSScriptRoot
 $repo = Split-Path $gui
 function Fail($m) { Write-Host "package: $m"; exit 1 }
+
+if (-not $CrtDir) {
+    $vs = $env:CELV2_VS
+    if (-not $vs) {
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        if (-not (Test-Path -LiteralPath $vswhere)) { Fail "vswhere.exe not found: pass -CrtDir or set CELV2_VS" }
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    }
+    if (-not $vs) { Fail 'Visual Studio with the C++ x64 tools not found: pass -CrtDir or set CELV2_VS' }
+    $verFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt'
+    if (-not (Test-Path -LiteralPath $verFile)) { Fail "missing $verFile (the C++ redist component): pass -CrtDir" }
+    $redist = Join-Path $vs ("VC\Redist\MSVC\{0}\x64" -f (Get-Content -LiteralPath $verFile -TotalCount 1).Trim())
+    $CrtDir = Get-ChildItem -LiteralPath $redist -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $CrtDir) { Fail "no Microsoft.VC*.CRT folder in ${redist}: pass -CrtDir" }
+}
 
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $gui 'build.ps1')
 if ($LASTEXITCODE -ne 0) { Fail 'gui\build.ps1 failed' }

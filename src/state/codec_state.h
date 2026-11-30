@@ -112,8 +112,12 @@ class CodecState {
   // Makes this state's reference slots (the frames, with the contexts they carry), default frame
   // context and frame counters those of o, a state of the same SeqConfig, copying the frames this
   // one does not hold yet: a frame coded here next codes as on o, so frames that depend on none of
-  // each other can be coded on two states at once.
-  void sync_refs_from(const CodecState& o);
+  // each other can be coded on two states at once. fine (CELV2_PAR's s): each frame copied in 1 MB parts, not 8 MB.
+  void sync_refs_from(const CodecState& o, bool fine = false);
+  // CELV2_PAR's a: the deblocking workers and the frame buffers a copy (sync_refs_from) holds, made and written ahead.
+  void warm();
+  // CELV2_PAR's c: pick_deblock() runs its candidates at once (the same bytes), on this state's own workers.
+  void set_par_deblock(bool on) { par_deblock_ = on; }
   Frame420& recon() { return recon_; }
   // The qindex the blocks of the coded superblock at (mi_row, mi_col) use (FrameSpec::sb_dq).
   int sb_qindex(int mi_row, int mi_col) const;
@@ -142,7 +146,8 @@ class CodecState {
   static void alloc_worker(RowWorker& w);
   static void free_worker(RowWorker& w);
   RefCntBuffer* free_buffer();
-  void copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s);
+  void copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s, bool fine);
+  void make_lf_workers();  // deblock()'s workers, once
   int derive_display_order_hint(int order_hint) const;
   // read_tile_info(): uniform spacing at the configured counts (at least the level minimum).
   void setup_tiles();
@@ -150,9 +155,23 @@ class CodecState {
   // gives the same pixels as the single-threaded filter).
   void deblock();
   // cfg_.deblock_search: sets the frame's deblocking offset to the candidate whose deblocked frame
-  // is nearest src (Y + U + V squared error); the frame is left as it was.
-  void pick_deblock(const Frame420& src);
+  // is nearest src (Y + U + V squared error). Returns true when the frame is left deblocked with it
+  // (CELV2_PAR's c), false when it is left as it was (deblock() follows).
+  bool pick_deblock(const Frame420& src);
+  int pick_deblock_serial(const Frame420& src);  // the candidates in turn; returns the offset, the frame as it was
+  int pick_deblock_par(const Frame420& src);     // at once, each on its own copy; returns the winner's index in db_
   std::vector<uint8_t> deblock_keep_;  // pick_deblock(): the frame before deblocking
+  // CELV2_PAR's c (the parallel chain spec's section 6): per candidate, its deblocking workers and row sync, a shallow
+  // AV2_COMMON copy (its own lf and lf_info) and a frame buffer (frame_size + 63 bytes, the frame from the first 64-byte
+  // boundary). Made on a state set_par_deblock() marks (a pipeline's own), not on the shadows.
+  struct DbCand {
+    std::vector<AVxWorker> workers;
+    AV2LfSync sync = {};
+    std::unique_ptr<AV2_COMMON> cm;
+    std::vector<uint8_t> buf;
+  };
+  std::array<DbCand, 5> db_;
+  bool par_deblock_ = false;
   // Picks the frame's CDEF strength pairs (cm->cdef_info, written by the frame header) and each 64x64
   // unit's index into them (its first MB_MODE_INFO's cdef_strength, coded at SymbolLog::replay()), then
   // filters the deblocked frame with them, on lf_workers_ when there are several.

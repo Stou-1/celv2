@@ -25,7 +25,7 @@ std::vector<int> cells(const Frame420& f) {
         out[static_cast<size_t>(cy) * cw + cx] = sum / (bw * bh);
       }
   };
-  const int n = std::max(1, std::min(static_cast<int>(std::thread::hardware_concurrency()), ch / 64));
+  const int n = std::max(1, std::min(celv2::hw_threads(), ch / 64));
   std::vector<std::thread> pool;
   for (int k = 1; k < n; k++) pool.emplace_back(band, ch * k / n, ch * (k + 1) / n);
   band(0, ch / n);

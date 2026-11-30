@@ -7,6 +7,7 @@ namespace CelV2.Settings
     public enum ContainerKind { Mp4, Separate }            // Mp4 = av2_mux + MP4Box; Separate = IVF + audio file
     public enum ParallelMode { Auto, On, Off }             // celv2enc --parallel-b auto / 1 / 0
     public enum TuneKind { None, Animation, Film, Still }   // celv2enc --tune: none / animation / film / still
+    public enum SpeedKind { Standard, Slow, Fast }        // celv2enc --preset: none / max / fast
 
     [DataContract]
     public sealed class OutputFormat                        // the coded depth: 10 (celv2enc's default) or 8
@@ -29,7 +30,7 @@ namespace CelV2.Settings
         [DataMember] public int KeyInterval;                // 0 = only the first frame
         [DataMember] public int Threads;                    // 0 = celv2enc default
         [DataMember] public int Refs;                       // past frames to predict from, 1..7; 0 = celv2enc default (4)
-        [DataMember] public int BFrames;                    // frames coded after the next one, 0..15; 0 = none (default 3); -1 = celv2enc default (7 with 5+ references at qindex 100+, else 3)
+        [DataMember] public int BFrames;                    // frames coded after the next one, 0..15; 0 = none (default 3); -1 = celv2enc default (with 5+ references at qindex 100+: 15, cut to 8 where not still, but 7 with アニメ (--tune animation) unless とても遅い (--preset max); else 3)
         [DataMember] public bool KeepUnderSource;           // never more video bits than an already compressed source (QualityProbe)
         [DataMember] public int SizeCapPercent;             // KeepUnderSource's limit, % of the source's video bitrate (10..100)
         [DataMember] public OutputFormat Output;
@@ -51,13 +52,19 @@ namespace CelV2.Settings
         [DataMember] public double TargetSizeMB;            // the whole output at most this (1 MB = 1,000,000 bytes), 2 passes; 0 = off
         [DataMember] public double TargetVmaf;              // each scene at about this VMAF (celv2enc --target-vmaf); 0 = off; not with TargetSizeMB
         [DataMember] public TuneKind Tune;                  // --tune: settings by content
-        [DataMember] public bool MaxEffort;                 // --preset max: speed ignored for quality and size
+        [DataMember] public SpeedKind Speed;                // --preset max (Slow: speed ignored for quality and size) or fast (about v0.3.0's CPU time)
+        [DataMember(EmitDefaultValue = false)] bool MaxEffort; // files from before Speed: true loads as Slow
         [DataMember] public bool LowPriority;               // a job's tools run below normal priority, so other software stays smooth
+        [DataMember] public bool MeasureTime;               // celv2enc --profile (CommandBuilder.ProfileLevel): its summary in the details window; off in older files
 
         public EncodeSettings() { SetDefaults(); }
         [OnDeserializing] void OnDeserializing(StreamingContext c) { SetDefaults(); } // JSON missing a field keeps its default
 
-        [OnDeserialized] void OnDeserialized(StreamingContext c) { if (Output == null) Output = new OutputFormat(); } // explicit "Output": null
+        [OnDeserialized] void OnDeserialized(StreamingContext c)
+        {
+            if (Output == null) Output = new OutputFormat(); // explicit "Output": null
+            if (MaxEffort) { Speed = SpeedKind.Slow; MaxEffort = false; }
+        }
 
         void SetDefaults()
         {

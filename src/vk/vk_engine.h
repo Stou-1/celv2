@@ -12,6 +12,14 @@
 // share free_vram, each allocating only at its first frame.
 char vk_phase_layout(int64_t pixels, uint64_t free_vram, int engines = 1);
 
+// C17 step 2d's host slots (docs/superpowers/specs/2026-11-14-c17-step2-gpu-scoring-design.md, section 4, "Buffers"):
+// an engine gets `bytes` when granted + bytes <= (free + granted) / 2 and granted + bytes <= limit (free: the available
+// RAM; granted: what this process's engines hold); a refused engine asks again 100 launches after (rd_grant_ask()).
+bool rd_grant_fits(uint64_t granted, uint64_t bytes, uint64_t free, uint64_t limit);
+bool rd_grant_ask(long long refused_at, long long launch);
+// The limit above for every engine (--memory-limit's remainder after the workers' estimate; UINT64_MAX: none).
+void set_rd_slot_limit(uint64_t bytes);
+
 class VulkanEngine : public DecisionEngine {
  public:
   // device: the index into celv2::vk::Context::devices(). engines: vk_phase_layout()'s. Throws std::runtime_error.
@@ -26,6 +34,7 @@ class VulkanEngine : public DecisionEngine {
   void prepare(const Frame420& next, long long key) override;
   void collect(DecisionMap& dm, RowGate& gate) override;
   void set_row_streams(int n) override;
+  void warm(int slots, bool verify, bool uv, bool fs) override;
   const std::string& device_name() const;
 
  private:

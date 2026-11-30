@@ -27,7 +27,7 @@ struct Params {
   int64_t* costs;
   SbOut* out;
   int64_t lam;
-  int sb_cols, row0;
+  int sb_cols, row0, intra_in_inter;  // celv2::kIntraInInterBits (X_C25I overrides it)
 };
 [vk::push_constant] ConstantBuffer<Params> pc;
 
@@ -97,7 +97,7 @@ void main(uint3 gid: SV_GroupID, uint tid: SV_GroupIndex) {
     int64_t c = kMax;  // the 64x64 level: inter only (kMaxBlockSize)
     int m = 0;
     for (int k = 0; k < kNumModes && b >= 5; k++) {
-      const int64_t ck = icost[b * kNumModes + k] + pc.lam * (mode_bits(k) + (nrefs > 0 ? kIntraInInterBits : 0));
+      const int64_t ck = icost[b * kNumModes + k] + pc.lam * (mode_bits(k) + (nrefs > 0 ? pc.intra_in_inter : 0));
       if (ck < c) { c = ck; m = k; }
     }
     for (int r = 0; r < kMaxRefs; r++) {

@@ -132,6 +132,86 @@ inline void cands_of(int64_t X, const Q& q, bool last, Cands* t) {
   }
 }
 
+// C2 (exact speedups): cands_of()'s values per scan position for both quantizers (index q1), as the Viterbi loads them
+// (a pair (Q0, Q1) per field); no0: an odd candidate under Q0 (k.no[0]).
+struct Pre {
+  alignas(16) int64_t ec0[2], ec1[2], oc[2], el0[2], el1[2], ol[2];
+  int64_t no0;
+};
+inline void pre_of(const Cands& k, Pre& p) {
+  for (int q1 = 0; q1 < 2; q1++) {
+    p.ec0[q1] = k.ec[q1][0], p.ec1[q1] = k.ec[q1][1], p.oc[q1] = k.oc[q1];
+    p.el0[q1] = k.el[q1][0], p.el1[q1] = k.el[q1][1], p.ol[q1] = k.ol[q1];
+  }
+  p.no0 = k.no[0];
+}
+// cands_of(xs[c], q, false) into pre[c] for c in [0, n), 4 positions a step in int64 lanes. Where no level is clamped
+// (base + 1 <= maxl_tcq), the levels are in lb_table() and X < 2^25 (so the division is exact, |e| < 2 dqv, and e * e by
+// _mm256_mul_epi32, lam x bits by _mm256_mul_epu32 are exact), cands_of() gives: the even level el0 (base or base + 1)
+// and the odd one ol (the other), both present (el0 = 0 at base 0 is left out only under `last`, never here; its e is
+// X), and level 0 as the second even one where base > 0. A step with any other lane goes to cands_of() itself.
+void pre_cands(const int32_t* xs, int n, const Q& q, Pre* pre) {
+  const int64_t* const lb = lb_table().data();
+  int c = 0;
+  if (q.lam_tcq < (int64_t{1} << 32) && q.m < (uint64_t{1} << 32)) {
+    const __m256i dqv = _mm256_set1_epi64x(q.dqv), m = _mm256_set1_epi64x(static_cast<int64_t>(q.m));
+    const __m128i sh = _mm_cvtsi32_si128(q.s);
+    const __m256i lam = _mm256_set1_epi64x(q.lam_tcq), one = _mm256_set1_epi64x(1), zero = _mm256_setzero_si256();
+    const __m256i lim = _mm256_set1_epi64x(std::min(q.maxl_tcq, 4095)), xmax = _mm256_set1_epi64x((int64_t{1} << 25) - 1);
+    const __m256i inf = _mm256_set1_epi64x(kInfV), lam_b0 = _mm256_set1_epi64x(q.lam_tcq * lb[0]);
+    for (; c + 4 <= n; c += 4) {
+      const __m256i X = _mm256_cvtepi32_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i*>(xs + c)));
+      __m256i base[2];
+      __m256i bad = _mm256_cmpgt_epi64(X, xmax);
+      for (int q1 = 0; q1 < 2; q1++) {
+        base[q1] = _mm256_srl_epi64(_mm256_mul_epu32(q1 ? _mm256_add_epi64(X, dqv) : X, m), sh);
+        bad = _mm256_or_si256(bad, _mm256_cmpgt_epi64(_mm256_add_epi64(base[q1], one), lim));
+      }
+      if (!_mm256_testz_si256(bad, bad)) {
+        for (int i = 0; i < 4; i++) {
+          Cands k;
+          cands_of(xs[c + i], q, false, &k);
+          pre_of(k, pre[c + i]);
+        }
+        continue;
+      }
+      const __m256i j0 = _mm256_add_epi64(_mm256_slli_epi64(_mm256_mul_epi32(X, X), 8), lam_b0);
+      __m256i v[6][2];  // ec0, ec1, oc, el0, el1, ol; per quantizer
+      for (int q1 = 0; q1 < 2; q1++) {
+        const __m256i odd = _mm256_and_si256(base[q1], one);
+        const __m256i el0 = _mm256_add_epi64(base[q1], odd), ol = _mm256_sub_epi64(_mm256_add_epi64(base[q1], one), odd);
+        auto j_of = [&](__m256i l) {  // l > 0: e = X - (2 l - q1) dqv
+          const __m256i k = q1 ? _mm256_sub_epi64(_mm256_add_epi64(l, l), one) : _mm256_add_epi64(l, l);
+          const __m256i e = _mm256_sub_epi64(X, _mm256_mul_epi32(k, dqv));
+          const __m256i b = _mm256_i64gather_epi64(reinterpret_cast<const long long*>(lb), l, 8);
+          return _mm256_add_epi64(_mm256_slli_epi64(_mm256_mul_epi32(e, e), 8), _mm256_mul_epu32(lam, b));
+        };
+        const __m256i base0 = _mm256_cmpeq_epi64(base[q1], zero);
+        v[0][q1] = _mm256_blendv_epi8(j_of(el0), j0, base0);
+        v[1][q1] = _mm256_blendv_epi8(j0, inf, base0);
+        v[2][q1] = j_of(ol);
+        v[3][q1] = el0, v[4][q1] = zero, v[5][q1] = ol;
+      }
+      for (int f = 0; f < 6; f++) {
+        const __m256i a = _mm256_unpacklo_epi64(v[f][0], v[f][1]), b = _mm256_unpackhi_epi64(v[f][0], v[f][1]);
+        const __m128i parts[4] = {_mm256_castsi256_si128(a), _mm256_castsi256_si128(b), _mm256_extracti128_si256(a, 1),
+                                  _mm256_extracti128_si256(b, 1)};
+        for (int i = 0; i < 4; i++) {
+          Pre& p = pre[c + i];
+          int64_t* const fs[6] = {p.ec0, p.ec1, p.oc, p.el0, p.el1, p.ol};
+          _mm_store_si128(reinterpret_cast<__m128i*>(fs[f]), parts[i]);
+        }
+      }
+      for (int i = 0; i < 4; i++) pre[c + i].no0 = 1;
+    }
+  }
+  for (; c < n; c++) {
+    Cands k;
+    cands_of(xs[c], q, false, &k);
+    pre_of(k, pre[c]);
+  }
+}
+
 int prep(const int32_t* coeff, int n, TX_SIZE t, const Q& q, const SCAN_ORDER* so, int32_t* x2) {
   const __m128i sh = _mm_cvtsi32_si128(x2_shift(t)), thr = _mm_set1_epi32(static_cast<int>(q.first) - 1);
   int eob = 0;
@@ -524,7 +604,7 @@ int tcq_ref(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
   if (rd_zero && tail + q.lam_tcq * 512 < path[s]) return 0;
   for (int c = 0; c < eob; c++) {
     const int pos = so->scan[c];
-    const int l = static_cast<int16_t>(step[c][s]);
+    const int l = static_cast<int32_t>(step[c][s]);
     levels[pos] = coeff[pos] < 0 ? -l : l;
     s = static_cast<int>(step[c][s] >> 32);
     if (s == 8) return c + 1;
@@ -541,6 +621,16 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
   std::fill(levels, levels + n, 0);
   if (!eob) return 0;
   alignas(32) static thread_local int64_t step[1024][8];  // level | previous state << 32
+  // C2: every position's candidates first (pre_cands()), the last one's as cands_of() gives it under `last`.
+  static thread_local Pre pre[1024];
+  int32_t xs[1024];
+  for (int c = 0; c < eob; c++) xs[c] = x2[so->scan[c]];
+  pre_cands(xs, eob, q, pre);
+  if (!rd_zero) {
+    Cands k;
+    cands_of(xs[eob - 1], q, true, &k);
+    pre_of(k, pre[eob - 1]);
+  }
   const __m256i inf = _mm256_set1_epi64x(kInfV);
   __m256i lo = _mm256_setr_epi64x(rd_zero ? kInfV : 0, kInfV, kInfV, kInfV), hi = inf;  // states 0-3, 4-7
   const __m256i from_lo = _mm256_setr_epi64x(0ll << 32, 1ll << 32, 2ll << 32, 3ll << 32);
@@ -549,13 +639,11 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
   const __m256i ones = _mm256_set1_epi64x(-1);
   int64_t tail = 0;
   for (int c = eob - 1; c >= 0; c--) {
-    const int pos = so->scan[c];
-    const int64_t X = x2[pos];
-    Cands k;
-    cands_of(X, q, !rd_zero && c == eob - 1, &k);
-    auto per = [](int64_t a, int64_t b) { return _mm256_setr_epi64x(a, a, b, b); };
-    const __m256i e0 = per(k.ec[0][0], k.ec[1][0]), e1 = per(k.ec[0][1], k.ec[1][1]), ov = per(k.oc[0], k.oc[1]);
-    const __m256i l0 = per(k.el[0][0], k.el[1][0]), l1 = per(k.el[0][1], k.el[1][1]), olv = per(k.ol[0], k.ol[1]);
+    const int64_t X = xs[c];
+    const Pre& k = pre[c];
+    // (Q0, Q0, Q1, Q1), as the pairs of states read them
+    auto per = [](const int64_t* p) { return _mm256_permute4x64_epi64(_mm256_castsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(p))), 0x50); };
+    const __m256i e0 = per(k.ec0), e1 = per(k.ec1), ov = per(k.oc), l0 = per(k.el0), l1 = per(k.el1), olv = per(k.ol);
     __m256i f[2], g[2];
     for (int h = 0; h < 2; h++) {
       const __m256i p = h ? hi : lo, from = h ? from_hi : from_lo;
@@ -580,11 +668,11 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
     if (rd_zero) {
       if (X >= q.first) {
         const int64_t s = tail + q.lam_tcq * eb_table()[c + 1];
-        if (k.ne[0] && k.el[0][0] && s + k.ec[0][0] < _mm256_extract_epi64(lo, 0)) {
-          lo = _mm256_blend_epi32(lo, _mm256_set1_epi64x(s + k.ec[0][0]), 0x03);
-          step[c][0] = k.el[0][0] | kStart;
+        if (k.el0[0] && s + k.ec0[0] < _mm256_extract_epi64(lo, 0)) {  // el0 is 0 where Q0 has no even candidate
+          lo = _mm256_blend_epi32(lo, _mm256_set1_epi64x(s + k.ec0[0]), 0x03);
+          step[c][0] = k.el0[0] | kStart;
         }
-        if (k.no[0] && s + k.oc[0] < _mm256_extract_epi64(hi, 0)) {
+        if (k.no0 && s + k.oc[0] < _mm256_extract_epi64(hi, 0)) {
           hi = _mm256_blend_epi32(hi, _mm256_set1_epi64x(s + k.oc[0]), 0x03);
           step[c][4] = k.ol[0] | kStart;
         }
@@ -601,7 +689,7 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
   if (rd_zero && tail + q.lam_tcq * 512 < path[s]) return 0;  // all zero, the levels winning a tie
   for (int c = 0; c < eob; c++) {
     const int pos = so->scan[c];
-    const int l = static_cast<int16_t>(step[c][s]);
+    const int l = static_cast<int32_t>(step[c][s]);
     levels[pos] = coeff[pos] < 0 ? -l : l;
     s = static_cast<int>(step[c][s] >> 32);
     if (s == 8) return c + 1;
@@ -610,6 +698,75 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
 }
 
 TxCost sums(const int32_t* coeff, int64_t dropped, const int32_t* levels, int end, TX_SIZE t, int qindex, bool tcq,
+            int32_t* dq_out) {
+  static const uint8_t next[8][2] = {{0, 4}, {4, 0}, {1, 5}, {5, 1}, {6, 2}, {2, 6}, {7, 3}, {3, 7}};
+  const Q& q = q_of(qindex);
+  const int n = coeffs_of(t), txs = av2_get_tx_scale(t);
+  const SCAN_ORDER* const so = scan_of(t);
+  alignas(32) int32_t dq[1024];
+  std::fill(dq, dq + n, 0);
+  const int64_t* const lb = lb_table().data();
+  TxCost c;
+  c.bits = eb_table()[end];
+  constexpr int32_t kMax = (1 << 15) - 1, kMin = -(1 << 15);  // 8 bits: the decoder's clamp
+  int state = 0;
+  for (int i = end - 1; i >= 0; i--) {
+    const int pos = so->scan[i];
+    const int l = std::abs(levels[pos]);
+    c.bits += l < 4096 ? lb[l] : lb512_of(l);
+    if (!l) {
+      if (tcq) state = next[state][0];
+      continue;
+    }
+    if (tcq) {
+      const int64_t q_idx = 2 * l - ((state & 2) ? 1 : 0);
+      const int64_t dq_hp = q_idx * q.dqv & 0xffffff;
+      const int32_t v = static_cast<int32_t>(ROUND_POWER_OF_TWO_64(dq_hp, QUANT_TABLE_BITS)) >> (txs + 1);
+      dq[pos] = std::clamp(levels[pos] < 0 ? -v : v, kMin, kMax);
+      state = next[state][l & 1];
+    } else {
+      dq[pos] = dequant_coeff(levels[pos], q.dqv, t, 8);
+    }
+  }
+  // C2: in int64 lanes (n is a multiple of 16; |coeff - dq| < 2^31, so _mm256_mul_epi32 squares it exactly).
+  __m256i acc = _mm256_setzero_si256();
+  for (int pos = 0; pos < n; pos += 4) {
+    const __m256i e = _mm256_sub_epi64(_mm256_cvtepi32_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i*>(coeff + pos))),
+                                       _mm256_cvtepi32_epi64(_mm_load_si128(reinterpret_cast<const __m128i*>(dq + pos))));
+    acc = _mm256_add_epi64(acc, _mm256_mul_epi32(e, e));
+  }
+  alignas(32) int64_t part[4];
+  _mm256_store_si256(reinterpret_cast<__m256i*>(part), acc);
+  int64_t e2 = part[0] + part[1] + part[2] + part[3];
+  e2 += dropped;
+  const int sh = 16 + 2 * txs;
+  c.d = e2 >= (kInf >> sh) ? kInf : e2 << sh;
+  if (dq_out) std::copy(dq, dq + n, dq_out);
+  return c;
+}
+
+int64_t cands_mismatches(int qindex, int64_t x0, int64_t x1) {
+  const Q& q = q_of(qindex);
+  static thread_local Pre pre[1024];
+  int32_t xs[1024];
+  int64_t bad = 0;
+  for (int64_t x = x0; x < x1; x += 1024) {
+    const int n = static_cast<int>(std::min<int64_t>(1024, x1 - x));
+    for (int i = 0; i < n; i++) xs[i] = static_cast<int32_t>(x + i);
+    pre_cands(xs, n, q, pre);
+    for (int i = 0; i < n; i++) {
+      Cands k;
+      cands_of(xs[i], q, false, &k);
+      Pre r;
+      pre_of(k, r);
+      bad += std::memcmp(r.ec0, pre[i].ec0, 6 * 2 * sizeof(int64_t)) != 0 || r.no0 != pre[i].no0;
+    }
+  }
+  return bad;
+}
+
+// C2: sums() as it was (scalar), for the test.
+TxCost sums_ref(const int32_t* coeff, int64_t dropped, const int32_t* levels, int end, TX_SIZE t, int qindex, bool tcq,
             int32_t* dq_out) {
   static const uint8_t next[8][2] = {{0, 4}, {4, 0}, {1, 5}, {5, 1}, {6, 2}, {2, 6}, {7, 3}, {3, 7}};
   const Q& q = q_of(qindex);
@@ -658,6 +815,114 @@ TxCost quant_cost(const int32_t* coeff, int64_t dropped, TX_SIZE t, int qindex, 
   int32_t* const lv = levels ? levels : own;
   const int end = tcq ? tcq_vec(coeff, t, qindex, rd_zero, lv) : plain_levels(coeff, t, qindex, rd_zero, lv);
   return sums(coeff, dropped, lv, end, t, qindex, tcq, dq);
+}
+
+TxCost quant_cost_carried(const int32_t* coeff, int64_t dropped, TX_SIZE t, int qindex, bool rd_zero, bool* flag,
+                          CarriedHits* hits) {
+  // Next state ns of each pair (self takes its even level into ns, other its odd one), side 1 the odd winning a tie.
+  static const uint8_t ns_of[8] = {0, 4, 1, 5, 6, 2, 7, 3};
+  const Q& q = q_of(qindex);
+  const int n = coeffs_of(t), txs = av2_get_tx_scale(t), sh = x2_shift(t);
+  const SCAN_ORDER* const so = scan_of(t);
+  *flag = false;
+  int64_t c2 = 0;
+  int eob = 0;
+  for (int pos = 0; pos < n; pos++) {
+    const uint32_t a = coeff[pos] < 0 ? 0u - static_cast<uint32_t>(coeff[pos]) : static_cast<uint32_t>(coeff[pos]);
+    if (a >= (1u << (20 - txs))) {  // |c| << (4 + txs) >= 2^24: div2() and int32 X no longer exact
+      *flag = true;
+      return {};
+    }
+    c2 += static_cast<int64_t>(coeff[pos]) * coeff[pos];
+    if ((static_cast<int64_t>(a) << sh) >= q.first) eob = std::max(eob, so->iscan[pos] + 1);
+  }
+  const int64_t* const eb = eb_table().data();
+  const int dsh = 16 + 2 * txs;
+  auto cost = [&](int64_t e2) { return TxCost{e2 >= (kInf >> dsh) ? kInf : e2 << dsh, 0}; };
+  TxCost zero = cost(c2 + dropped);
+  zero.bits = eb[0];
+  if (!eob) return zero;
+  int64_t J[8], E[8], B[8];
+  for (int s = 0; s < 8; s++) J[s] = s == 0 && !rd_zero ? 0 : kInfV, E[s] = 0, B[s] = eb[eob];
+  int64_t tail = 0;
+  for (int c = eob - 1; c >= 0; c--) {
+    const int pos = so->scan[c];
+    const int32_t cf = coeff[pos];
+    const int64_t X = static_cast<int64_t>(std::abs(cf)) << sh;
+    Cands k;
+    cands_of(X, q, !rd_zero && c == eob - 1, &k);
+    // A stored level's terms: tcq_vec() reads it back as int32, sums() dequantizes it with the state's quantizer.
+    auto term_e = [&](int l, int q1) -> int64_t {
+      const int level = cf < 0 ? -l : l, la = std::abs(level);
+      if (!la) return 0;
+      const int32_t v = static_cast<int32_t>((((2 * static_cast<int64_t>(la) - q1) * q.dqv & 0xffffff) + 4) >> 3) >> (txs + 1);
+      const int64_t dq = std::clamp(level < 0 ? -v : v, -32768, 32767), e = cf - dq;
+      return e * e - static_cast<int64_t>(cf) * cf;
+    };
+    auto term_b = [&](int l) { return lb512(l); };
+    int64_t nJ[8], nE[8], nB[8];
+    for (int a = 0; a < 8; a += 2) {
+      const int q1 = (a & 2) ? 1 : 0;
+      for (int side = 0; side < 2; side++) {
+        const int self = a + side, other = a + 1 - side, ns = ns_of[self];
+        const int64_t c0 = J[self] + k.ec[q1][0], c1 = J[self] + k.ec[q1][1];
+        const bool second_even = c1 < c0;
+        const int64_t even = second_even ? c1 : c0, odd = J[other] + k.oc[q1];
+        const bool take = side ? odd <= even : odd < even;
+        nJ[ns] = std::min(take ? odd : even, kInfV);
+        const int l = take ? k.ol[q1] : k.el[q1][second_even ? 1 : 0], from = take ? other : self;
+        nE[ns] = E[from] + term_e(l, q1), nB[ns] = B[from] + term_b(l);
+        if (hits && odd == even && odd < kInfV) hits->tie[side]++;
+        if (hits && !take && second_even && c1 < kInfV) hits->second_even++;
+      }
+    }
+    std::copy(nJ, nJ + 8, J), std::copy(nE, nE + 8, E), std::copy(nB, nB + 8, B);
+    if (rd_zero) {
+      if (X >= q.first) {  // the path may start here: end of block c + 1, from state 0
+        const int64_t s = tail + q.lam_tcq * eb[c + 1];
+        if (k.ne[0] && k.el[0][0] && s + k.ec[0][0] < J[0]) {
+          J[0] = s + k.ec[0][0], E[0] = term_e(k.el[0][0], 0), B[0] = eb[c + 1] + term_b(k.el[0][0]);
+          if (hits) hits->restart++;
+        }
+        if (k.no[0] && s + k.oc[0] < J[4]) {
+          J[4] = s + k.oc[0], E[4] = term_e(k.ol[0], 0), B[4] = eb[c + 1] + term_b(k.ol[0]);
+          if (hits) hits->restart++;
+        }
+      }
+      tail = std::min(tail + ((X * X) << 8), kInfV);
+    }
+  }
+  int s = 0;
+  for (int i = 1; i < 8; i++)
+    if (J[i] < J[s]) s = i;
+  if (rd_zero && tail + q.lam_tcq * 512 <= J[s]) {
+    if (hits) (tail + q.lam_tcq * 512 < J[s] ? hits->zero_win : hits->zero_tie)++;
+    if (tail + q.lam_tcq * 512 < J[s]) return zero;
+  }
+  if (J[s] >= kInfV) {
+    *flag = true;
+    return {};
+  }
+  TxCost r = cost(c2 + E[s] + dropped);
+  r.bits = B[s];
+  return r;
+}
+
+TcqParams tcq_params(int qindex) {
+  const Q& q = q_of(qindex);
+  return {q.dqv, q.maxl_tcq, q.lam_tcq, q.first};
+}
+int64_t level_bits512(int l) { return lb512(l); }
+int64_t eob_bits512(int eob) { return eb_table()[eob]; }
+
+int64_t dropped_fp64(int64_t all, int64_t kept, double scale) {
+  volatile double a = static_cast<double>(all) * scale;
+  volatile double b = a * scale;
+  volatile double x = b - static_cast<double>(kept);
+  const double v = x;
+  if (v < 0.5) return 0;
+  const int64_t i = static_cast<int64_t>(v);  // truncation; the fraction v - i is exact
+  return i + (v - static_cast<double>(i) >= 0.5 ? 1 : 0);
 }
 
 }  // namespace celv2::rdi

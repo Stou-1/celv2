@@ -1,0 +1,33 @@
+# verify.py settings (design: docs verify-tiers-design.md). Relative paths are from the repo's parent folder; $VARS are expanded.
+cpus = "24-47"            # logical CPUs for every child; 0 and 1 are refused (kept for Windows)
+priority = "below_normal" # below_normal | idle | normal
+jobs = 8                  # encodes at once
+threads = 3               # --cpu-threads per encode (left out for an exe that lacks it)
+mem_gb = 20               # a job starts only with this much RAM free
+
+sources = 'celv2-bench\sources'
+cache = 'celv2-bench\vcache'
+out = 'celv2-bench\verify'
+speedrun_lock = 'celv2-bench\SPEEDRUN.lock'
+avmdec = 'avm\_build\Release\avmdec.exe'
+dav2d = 'dav2d-upstream\build_main\tools\dav2d.exe'  # upstream dav2d
+
+qindex = 130
+refs = 7
+anime = ["md", "air", "am30", "ck", "ab"]  # get --tune animation
+
+[settings]  # name = extra encoder args
+default = []
+fast = ["--preset", "fast"]
+
+[s0]  # stage 0: centre crop of g_<clip>.y4m, first frames, into sources\s0\<clip>.y4m
+clips = ["md", "am30", "yo", "cr"]
+width = 640
+height = 360
+frames = 17
+settings = ["default", "fast"]
+
+[p33]  # after a stage-0 SAME: 1080p 33f md5 check (m0161\check.ps1's set)
+clips = ["md", "yo", "air", "am30", "ck", "ab", "cr", "pa"]
+frames = 33
+fast_clips = ["md", "yo"]

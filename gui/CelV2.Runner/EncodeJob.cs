@@ -20,7 +20,8 @@ namespace CelV2.Runner
         public string Error;
         public IReadOnlyList<string> Outputs = new string[0];
         public string EngineLine;
-        public string Note;                 // set when the job did something other than asked (MP4 -> separate files)
+        public IReadOnlyList<string> Profile;  // the last celv2enc --profile summary (ProfileBlock), null without one
+        public string Note;                // set when the job did something other than asked (MP4 -> separate files)
     }
 
     // ffmpeg decodes into celv2enc through a pipe; then the audio is extracted and the mux step runs.
@@ -43,6 +44,7 @@ namespace CelV2.Runner
         public event Action<string> Stage;                    // what runs before the encode (QualityProbe)
         public event Action<string> Log;                      // tool command lines, their messages, the result; any thread
         public event Action<FrameInfo> FrameCoded;            // each `progress frame=` line, on the thread that calls Run
+        public event Action<IReadOnlyList<string>> ProfileReady;  // celv2enc --profile's summary at its end marker, on that thread
 
         // mux == null: MP4 settings get an Mp4Mux named after the output stem, anything else SeparateFilesMux.
         // outputName: the file name without extension (OutputNamer.Stem); null uses the input's name.
@@ -166,6 +168,8 @@ namespace CelV2.Runner
                 result.Outputs = EncodeToSize(cancel, result, partial, ivf, audio, mp4, heAac);
                 return;
             }
+            // Until frame 1 (celv2enc's start-up, --target-vmaf's scene probes) the window would still show the probe's last stage.
+            RaiseStage(settings.TargetVmaf > 0 ? "VMAF を調べています…" : "符号化を準備中…");
             EncodeVideo(cancel, result, ivf);
             cancel.ThrowIfCancellationRequested();
             if (audio != null) MakeAudio(cancel, audio, mp4, heAac);
@@ -306,11 +310,38 @@ namespace CelV2.Runner
             return line == null ? OverKind.None : line.Contains("even at qindex 255") ? OverKind.Coarsest : OverKind.Over;
         }
 
+        // celv2enc's stderr as EncodeVideo keeps it: the "over --target-size" line on its own, since pass 2's exit 3
+        // prints --profile's timing after it (25-40 lines), and the last lines for Describe without that timing (the
+        // profile block, "celv2enc: profile:" and "celv2enc: vk-times:").
+        internal sealed class EncStderr
+        {
+            public readonly Queue<string> Tail = new Queue<string>();  // stdout's lines join it from another thread (Keep locks)
+            readonly ProfileBlock profile = new ProfileBlock();
+            string overLine;
+
+            // keep: the line may go into Tail. Returns the --profile summary at its end marker, else null.
+            public IReadOnlyList<string> Add(string line, bool keep)
+            {
+                var block = profile.Add(line);
+                if (line.Contains("over --target-size")) overLine = line;
+                if (keep && block == null && !profile.Open && !line.StartsWith("celv2enc: profile:", StringComparison.Ordinal) &&
+                    !line.StartsWith("celv2enc: vk-times:", StringComparison.Ordinal))
+                    Keep(Tail, line);
+                return block;
+            }
+
+            public OverKind Over(PassArgs pass, int exitCode)
+            {
+                return Pass2Over(pass, exitCode, overLine == null ? new string[0] : new[] { overLine });
+            }
+        }
+
         // pass: celv2enc --pass 1 / 2 (null: one pass). Not None when pass 2 went over its --target-size.
         OverKind EncodeVideo(CancellationToken cancel, JobResult result, string ivf, PassArgs pass = null)
         {
             var ffTail = new Queue<string>();
-            var encTail = new Queue<string>();
+            var encErr = new EncStderr();
+            var encTail = encErr.Tail;
             Process ff = null, enc = null;
             Thread copier = null;
             bool killedFf = false;
@@ -338,6 +369,13 @@ namespace CelV2.Runner
                     while ((line = enc.StandardError.ReadLine()) != null)
                     {
                         var fi = ProgressLine.Parse(line);
+                        bool engine = fi == null && result.EngineLine == null && line.StartsWith(EngineMarker, StringComparison.Ordinal);
+                        var block = encErr.Add(line, fi == null && !engine);
+                        if (block != null)
+                        {
+                            result.Profile = block;
+                            var ph = ProfileReady; if (ph != null) ph(block);
+                        }
                         if (fi != null)
                         {
                             framesCoded = fi.Frame;
@@ -346,12 +384,11 @@ namespace CelV2.Runner
                             continue;  // one per frame: not logged
                         }
                         log(line);
-                        if (line.StartsWith(EngineMarker, StringComparison.Ordinal) && result.EngineLine == null)
+                        if (engine)
                         {
                             result.EngineLine = line;
                             var h = EngineLine; if (h != null) h(line);
                         }
-                        else Keep(encTail, line);
                     }
                     enc.WaitForExit();
                     if (ff.WaitForExit(enc.ExitCode == 0 ? 10000 : 2000))
@@ -369,7 +406,7 @@ namespace CelV2.Runner
 
                 OverKind over;
                 log("(celv2enc 終了コード " + enc.ExitCode + "、ffmpeg 終了コード " + (killedFf ? "止めた" : ff.ExitCode.ToString()) + "、" + framesCoded + " フレーム)");
-                lock (encTail) over = Pass2Over(pass, enc.ExitCode, encTail.ToList());
+                over = encErr.Over(pass, enc.ExitCode);
                 var why = new List<string>();
                 if (!killedFf && ff.ExitCode != 0) why.Add(Describe("ffmpeg", ff.ExitCode, ffTail));
                 if (enc.ExitCode != 0 && over == OverKind.None) why.Add(Describe("celv2enc", enc.ExitCode, encTail));
@@ -382,8 +419,8 @@ namespace CelV2.Runner
                 if (enc != null) { Proc.Kill(enc); enc.WaitForExit(); }
                 if (ff != null) { Proc.Kill(ff); ff.WaitForExit(); }
                 if (copier != null) copier.Join();
-                if (enc != null) enc.Dispose();
-                if (ff != null) ff.Dispose();
+                if (enc != null) { Proc.Release(enc); enc.Dispose(); }
+                if (ff != null) { Proc.Release(ff); ff.Dispose(); }
             }
         }
 

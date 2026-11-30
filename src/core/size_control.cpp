@@ -55,12 +55,19 @@ void SizeControl::update() {
   q_ = std::min(255, q_ + 2);
 }
 
+// recs_ in frame order: they come in as the workers finish, and the sums' rounding must not follow the timing.
+std::vector<SizeControl::Rec> SizeControl::by_frame() const {
+  std::vector<Rec> v = recs_;
+  std::stable_sort(v.begin(), v.end(), [](const Rec& a, const Rec& b) { return a.frame < b.frame; });
+  return v;
+}
+
 SizeControl::Fit SizeControl::fit(const std::function<bool(const Rec&)>& seen) const {
   // y = log2(coded / pass 1) against x = q - pass-1 qindex, weighted by the pass-1 bytes.
   double w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0;
   std::map<int, size_t> per_q;
   double used = 0, expected24 = 0;
-  for (const Rec& r : recs_) {
+  for (const Rec& r : by_frame()) {
     if (!seen(r)) continue;
     const double p1 = static_cast<double>(s_.bytes[r.frame]);
     used += static_cast<double>(r.payload), expected24 += payload_at(s_, r.frame, r.q);
@@ -89,7 +96,7 @@ int SizeControl::finest_fitting(size_t chunk, int lo, int hi) const {
   const Fit f = fit(seen);
   std::vector<bool> coded(s_.bytes.size());
   double file = kIvfFile + kIvfFrame * s_.bytes.size(), rest = 0;
-  for (const Rec& r : recs_)
+  for (const Rec& r : by_frame())
     if (seen(r)) coded[r.frame] = true, file += static_cast<double>(r.payload);
   for (size_t i = 0; i < s_.bytes.size(); i++)
     if (!coded[i]) rest += static_cast<double>(s_.bytes[i]);

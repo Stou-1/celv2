@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -24,9 +25,18 @@ namespace CelV2.Ui
             Name = "logBox", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill,
             MaxLength = 0, Font = new Font(FontFamily.GenericMonospace, 9f),
         };
+        // 処理時間を測定する: celv2enc --profile's summary, apart from the log (its line cap never drops it); hidden without one.
+        readonly Label profileLabel = new Label { Text = "処理時間の内訳", AutoSize = true, Visible = false };
+        readonly TextBox profileBox = new TextBox
+        {
+            Name = "profileBox", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill,
+            Font = new Font(FontFamily.GenericMonospace, 9f), Visible = false,
+        };
+        IReadOnlyList<string> profileShown;
         EncodeDetails.View view = new EncodeDetails.View();
         long logShown;      // EncodeDetails' LogLinesSeen the box holds up to
         int logInBox;       // lines in the box, to start it over from the kept ones when it grows past them
+        int logRun;         // EncodeDetails' RunId the box holds
 
         public DetailsForm(EncodeDetails details)
         {
@@ -44,7 +54,7 @@ namespace CelV2.Ui
             frameList.Columns.Add("サイズ（KB）", Dp(100), HorizontalAlignment.Right);
             frameList.RetrieveVirtualItem += (s, e) => e.Item = Row(e.ItemIndex);
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(Dp(8)) };
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(Dp(8)) };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -57,6 +67,12 @@ namespace CelV2.Ui
             root.Controls.Add(frameList, 0, 3);
             root.Controls.Add(new Label { Text = "ログ", AutoSize = true, Margin = new Padding(0, Dp(6), 0, 0) }, 0, 4);
             root.Controls.Add(logBox, 0, 5);
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            profileLabel.Margin = new Padding(0, Dp(6), 0, 0);
+            profileBox.MinimumSize = new Size(0, Dp(200));
+            root.Controls.Add(profileLabel, 0, 6);
+            root.Controls.Add(profileBox, 0, 7);
             Controls.Add(root);
 
             timer.Tick += (s, e) => RefreshNow();
@@ -68,8 +84,12 @@ namespace CelV2.Ui
 
         public void RefreshNow()
         {
-            view = details.Snapshot();
+            long version = details.Version;
+            bool changed = version != view.Version;
+            if (changed) view = details.Snapshot();
+            else view.Elapsed = details.Elapsed;
             statusLabel.Text = StatusText(view);
+            if (!changed) return;  // nothing new: no copy of the frames and the log, no repaint of the list
             sizeLabel.Text = SizeText(view);
             int n = view.Frames.Count;
             if (frameList.VirtualListSize != n)
@@ -79,6 +99,12 @@ namespace CelV2.Ui
             }
             else frameList.Invalidate();
             ShowLog(view);
+            if (!ReferenceEquals(view.Profile, profileShown))
+            {
+                profileShown = view.Profile;
+                profileBox.Text = string.Join(Environment.NewLine, view.Profile);
+                profileLabel.Visible = profileBox.Visible = view.Profile.Count > 0;
+            }
         }
 
         public ListViewItem Row(int i)
@@ -137,12 +163,14 @@ namespace CelV2.Ui
         void ShowLog(EncodeDetails.View v)
         {
             long fresh = v.LogLinesSeen - logShown;
-            if (fresh <= 0 && v.LogLinesSeen >= logShown) return;
-            if (fresh < 0 || fresh > v.Log.Count || logInBox + fresh > 2 * EncodeDetails.MaxLogLines)
+            bool newRun = v.RunId != logRun;  // its line count says nothing: it may match or pass the last run's
+            if (!newRun && fresh == 0) return;
+            if (newRun || fresh < 0 || fresh > v.Log.Count || logInBox + fresh > 2 * EncodeDetails.MaxLogLines)
             {
                 // a new run, or more than the kept lines since the last look: start over from what is kept
-                logBox.Text = string.Join(Environment.NewLine, v.Log) + Environment.NewLine;
+                logBox.Text = v.Log.Count > 0 ? string.Join(Environment.NewLine, v.Log) + Environment.NewLine : "";
                 logInBox = v.Log.Count;
+                logRun = v.RunId;
             }
             else
             {

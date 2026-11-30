@@ -38,7 +38,19 @@ namespace CelV2.Tests
             ("namer_rejects_bad_names", NamerRejectsBadNames),
             ("mp4_command_lines", Mp4CommandLines),
             ("colr_for_inputs", ColrForInputs),
+            ("measure_time_args", MeasureTimeArgs),
         };
+
+        // 処理時間を測定する: --profile and its level before --progress, only when on.
+        static void MeasureTimeArgs()
+        {
+            var s = new EncodeSettings();
+            Check.Equal("-i - -o o.ivf --qindex 170 --bframes 3 --workers auto --progress", string.Join(" ", CommandBuilder.EncodeArgs(s, Sdr(), "o.ivf")), "off");
+            s.MeasureTime = true;
+            Check.Equal("-i - -o o.ivf --qindex 170 --bframes 3 --workers auto --profile " + CommandBuilder.ProfileLevel + " --progress",
+                        string.Join(" ", CommandBuilder.EncodeArgs(s, Sdr(), "o.ivf")), "on");
+            Check.That(CommandBuilder.ProfileLevel >= 1 && CommandBuilder.ProfileLevel <= 3, "a level celv2enc takes");
+        }
 
         static InputInfo Probe(string file)
         {
@@ -210,8 +222,11 @@ namespace CelV2.Tests
                 Check.Equal(t.ToString().ToLowerInvariant(), ta[Array.IndexOf(ta, "--tune") + 1], "tune " + t);
             }
             Check.That(!d.Contains("--preset"), "default omits --preset");
-            var mx = CommandBuilder.EncodeArgs(new EncodeSettings { MaxEffort = true }, Sdr(), "o.ivf");
+            var mx = CommandBuilder.EncodeArgs(new EncodeSettings { Speed = SpeedKind.Slow }, Sdr(), "o.ivf");
             Check.Equal("max", mx[Array.IndexOf(mx, "--preset") + 1], "max effort");
+            var fa = CommandBuilder.EncodeArgs(new EncodeSettings { Speed = SpeedKind.Fast }, Sdr(), "o.ivf");
+            Check.Equal("fast", fa[Array.IndexOf(fa, "--preset") + 1], "fast");
+            Check.Equal(1, fa.Count(x => x == "--preset"), "one --preset");
         }
 
         static void DeviceListAndArgs()
@@ -253,6 +268,18 @@ namespace CelV2.Tests
             var a = CommandBuilder.EncodeArgs(new EncodeSettings { Output = Eight }, Sdr(), "o.ivf");
             Check.Equal("8", a[Array.IndexOf(a, "--bit-depth") + 1], "--bit-depth 8");
             Check.That(!CommandBuilder.EncodeArgs(new EncodeSettings(), Sdr(), "o.ivf").Contains("--bit-depth"), "10 is celv2enc's default");
+            // 14- and 16-bit sources are above 8 bits too: coded at 10, not cut to 8 first.
+            Func<string, string, int> depth = (pix, raw) => ProbeParser.Parse("{\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"width\":64," +
+                "\"height\":64,\"pix_fmt\":\"" + pix + "\",\"r_frame_rate\":\"24/1\",\"avg_frame_rate\":\"24/1\"" +
+                (raw == null ? "" : ",\"bits_per_raw_sample\":\"" + raw + "\"") + "}],\"format\":{\"duration\":\"1.0\"}}").BitDepth;
+            foreach (var c in new[] { Tuple.Create("yuv420p", 8), Tuple.Create("yuv420p10le", 10), Tuple.Create("p010le", 10),
+                                      Tuple.Create("yuv420p12le", 12), Tuple.Create("yuv420p14le", 14), Tuple.Create("yuv420p16le", 16),
+                                      Tuple.Create("yuv444p16be", 16), Tuple.Create("gbrp16le", 16), Tuple.Create("gray16le", 16),
+                                      Tuple.Create("nv12", 8), Tuple.Create("nv16", 8) })
+                Check.Equal(c.Item2, depth(c.Item1, null), c.Item1);
+            Check.Equal(16, depth("rgb48le", "16"), "bits_per_raw_sample 16");
+            var sixteen = Sdr(); sixteen.BitDepth = depth("yuv420p16le", null);
+            Check.Equal("yuv420p10le", CommandBuilder.PixelFormatFor(sixteen, Fmt), "16-bit source at 10");
         }
 
         static void FiltersForInputs()
@@ -326,6 +353,8 @@ namespace CelV2.Tests
             Check.Equal(12, CommandBuilder.AudioKbpsForSize(1400000, 600, 48, 12), "HE-AACv2's floor");
             Check.Equal(0, CommandBuilder.AudioKbpsForSize(100000000, 60, 192, 32), "a large target keeps the setting");
             Check.Equal(0, CommandBuilder.AudioKbpsForSize(1400000, 0, 192, 32), "no duration: as set");
+            Check.Equal(0, CommandBuilder.AudioKbpsForSize(100000000000, 0.04, 192, 32), "100 GB over one frame: as set, no int overflow");
+            Check.Equal(0, CommandBuilder.AudioKbpsForSize(3000000000, 0.001, 192, 32), "3 GB over 1 ms");
         }
 
         // The IVF's bytes at qindex 255 by celv2enc's model: pass-1 bytes x 2^(-(255 - q) / 24), plus the IVF headers.
@@ -333,6 +362,17 @@ namespace CelV2.Tests
         {
             Check.Equal(32L + 24 + 1000, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 231 2\n600\n1400\n"), "two frames, 1 step of 24 below");
             Check.Equal(-1L, CommandBuilder.CoarsestBytes("garbage"), "unreadable: unknown");
+            Check.Equal(-1L, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 -170 2\n600\n1400\n"), "a negative qindex");
+            Check.Equal(-1L, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 +170 2\n600\n1400\n"), "a signed qindex");
+            Check.Equal(-1L, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 231 -2\n600\n1400\n"), "a negative frame count");
+            Check.Equal(-1L, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 231 2147483647\n600\n"), "more frames than numbers");
+            var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ar-SA");
+                Check.Equal(32L + 24 + 1000, CommandBuilder.CoarsestBytes("celv2-stats 1 64 64 231 2\n600\n1400\n"), "under another culture");
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
         }
 
         // A retry under 1 qindex step (~2.9%) smaller gave pass 2 the same start qindex, so the same bytes again.

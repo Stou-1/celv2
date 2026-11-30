@@ -5,7 +5,20 @@
 file(GLOB _vk_headers "$ENV{LOCALAPPDATA}/bin/Vulkan-Headers-*/include")
 file(GLOB _vk_slang "$ENV{LOCALAPPDATA}/bin/slang-*/bin")
 find_path(CELV2_VK_INCLUDE vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" ${_vk_headers})
-find_program(CELV2_SLANGC slangc HINTS "$ENV{VULKAN_SDK}/Bin" ${_vk_slang})
+# slangc: slang-2026.19 (a portable slang-<version> under %LOCALAPPDATA%/bin before the SDK's). The SDK's own slangc
+# (1.4.363's, `slangc -v` 2026.17-25) compiles rd.slang so that the GPU's RD trials miss the CPU's J (test_vk_kernels'
+# rd_scoring_matches_cpu fails; CELV2_RD_SHARE 8 gives other bytes than 0 on g_air); slang-2026.19 matches. Any other
+# version is refused: C17 promises the same bytes at every share, and only 2026.19 is checked.
+find_program(CELV2_SLANGC slangc HINTS ${_vk_slang} "$ENV{VULKAN_SDK}/Bin")
+if(CELV2_SLANGC)
+  execute_process(COMMAND "${CELV2_SLANGC}" -v OUTPUT_VARIABLE _slang_v ERROR_VARIABLE _slang_v OUTPUT_STRIP_TRAILING_WHITESPACE
+                  ERROR_STRIP_TRAILING_WHITESPACE)
+  if(NOT _slang_v STREQUAL "2026.19")
+    message(FATAL_ERROR "slangc ${CELV2_SLANGC} is version '${_slang_v}', not 2026.19: its RD-scoring shaders are not "
+                        "checked against the CPU (the Vulkan SDK's do not match). Set "
+                        "-DCELV2_SLANGC=<slang-2026.19>/bin/slangc.exe (e.g. %LOCALAPPDATA%/bin/slang-2026.19).")
+  endif()
+endif()
 if(CELV2_VK_INCLUDE AND CELV2_SLANGC)
   set(CELV2_VULKAN ON)
   message(STATUS "Vulkan: headers ${CELV2_VK_INCLUDE}, slangc ${CELV2_SLANGC}")

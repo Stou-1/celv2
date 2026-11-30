@@ -9,6 +9,8 @@ if (-not $vs) { throw 'Visual Studio with the C++ x64 tools not found (set CELV2
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
   if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
 }
+# A failed vcvars64 skips `set`: nothing imported, and the build would go on without (or with another) cl.
+if ($LASTEXITCODE) { throw "vcvars64.bat failed (exit $LASTEXITCODE) in $vs" }
 # Git's usr\bin provides perl.exe, which AVM's build runs (AVM is built without TFLite, so nothing is fetched).
 # NASM: $env:CELV2_NASM, else %LOCALAPPDATA%\bin\NASM (or already on the PATH).
 $nasm = if ($env:CELV2_NASM) { $env:CELV2_NASM } else { "$env:LOCALAPPDATA\bin\NASM" }

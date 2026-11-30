@@ -1,6 +1,24 @@
 #include "core/threads.h"
 
+#include <stdexcept>
+
 namespace celv2 {
+
+namespace {
+std::atomic<int> g_hw{0};  // 0: this machine's
+std::atomic<bool> g_pool_made{false};
+}  // namespace
+
+int hw_threads() {
+  const int n = g_hw.load(std::memory_order_relaxed);
+  return n > 0 ? n : std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+}
+
+void set_hw_threads(int n) {
+  if (n < 1 || n > 1024) throw std::invalid_argument("--cpu-threads must be 1..1024 or auto");
+  if (g_pool_made.load()) throw std::logic_error("set_hw_threads after the thread pool started");
+  g_hw = n;
+}
 
 ThreadPool& ThreadPool::get() {
   static ThreadPool pool;
@@ -8,7 +26,8 @@ ThreadPool& ThreadPool::get() {
 }
 
 ThreadPool::ThreadPool() {
-  const int n = std::max(1, static_cast<int>(std::thread::hardware_concurrency())) - 1;
+  g_pool_made = true;
+  const int n = hw_threads() - 1;
   try {
     for (int i = 0; i < n; i++) threads_.emplace_back([this] { loop(); });
   } catch (...) {  // fewer threads than asked: the callers do the rest

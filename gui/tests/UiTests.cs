@@ -16,7 +16,8 @@ namespace CelV2.Tests
             ("advanced_dialog_returns_edits", AdvancedDialogReturnsEdits),
             ("advanced_dialog_refuses_builtin_preset_name", AdvancedDialogRefusesBuiltInName),
             ("main_form_builds", MainFormBuilds),
-            ("main_form_restores_max_effort", MainFormRestoresMaxEffort),
+            ("main_form_restores_speed", MainFormRestoresSpeed),
+            ("old_max_effort_loads_as_speed", OldMaxEffortLoadsAsSpeed),
             ("main_form_notes_target_size", MainFormNotesTargetSize),
             ("main_form_target_size", MainFormTargetSize),
             ("main_form_target_vmaf", MainFormTargetVmaf),
@@ -187,20 +188,53 @@ namespace CelV2.Tests
             finally { Directory.Delete(dir, true); }
         }
 
-        // 速度「とても遅い」 saved on: after a restart the encode settings have it too, not only the box.
-        static void MainFormRestoresMaxEffort()
+        // 速度 saved: after a restart the encode settings have it too, not only the box. Items 速い / 標準 / とても遅い.
+        static void MainFormRestoresSpeed()
         {
             string dir = TempDir();
             try
             {
-                using (var f = new MainForm(new AppSettings { LastMaxEffort = true }, Path.Combine(dir, "settings.json")))
+                using (var f = new MainForm(new AppSettings(), Path.Combine(dir, "settings.json")))
                 {
                     var speed = (ComboBox)f.Controls.Find("speedBox", true).Single();
-                    Check.Equal(1, speed.SelectedIndex, "とても遅い chosen");
-                    Check.That(f.EncodeSettingsForTest.MaxEffort, "settings say --preset max");
-                    speed.SelectedIndex = 0;
-                    Check.That(!f.EncodeSettingsForTest.MaxEffort, "標準: no --preset max");
+                    Check.Equal("速い|標準|とても遅い（小さく）", string.Join("|", speed.Items.Cast<string>()), "three items, fast first");
+                    Check.Equal(1, speed.SelectedIndex, "標準 by default");
+                    Check.Equal(SpeedKind.Standard, f.EncodeSettingsForTest.Speed, "標準: no --preset");
                 }
+                using (var f = new MainForm(new AppSettings { LastSpeed = SpeedKind.Slow }, Path.Combine(dir, "settings.json")))
+                {
+                    var speed = (ComboBox)f.Controls.Find("speedBox", true).Single();
+                    Check.Equal(2, speed.SelectedIndex, "とても遅い chosen");
+                    Check.Equal(SpeedKind.Slow, f.EncodeSettingsForTest.Speed, "settings say --preset max");
+                    speed.SelectedIndex = 0;
+                    Check.Equal(SpeedKind.Fast, f.EncodeSettingsForTest.Speed, "速い: --preset fast");
+                }
+                Check.Equal(SpeedKind.Fast, AppSettings.Load(Path.Combine(dir, "settings.json")).LastSpeed, "速い saved");
+                using (var f = new MainForm(new AppSettings { LastSpeed = SpeedKind.Fast }, Path.Combine(dir, "settings.json")))
+                    Check.Equal(SpeedKind.Fast, f.EncodeSettingsForTest.Speed, "速い restored");
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        // Settings and presets saved before the three-way 速度 hold MaxEffort: true is とても遅い, false 標準.
+        static void OldMaxEffortLoadsAsSpeed()
+        {
+            string dir = TempDir();
+            try
+            {
+                string path = Path.Combine(dir, "settings.json");
+                File.WriteAllText(path, "{\"LastMaxEffort\":true}");
+                Check.Equal(SpeedKind.Slow, AppSettings.Load(path).LastSpeed, "old app on: Slow");
+                File.WriteAllText(path, "{\"LastMaxEffort\":false}");
+                Check.Equal(SpeedKind.Standard, AppSettings.Load(path).LastSpeed, "old app off: Standard");
+                AppSettings.Load(path).Save(path);
+                Check.That(!File.ReadAllText(path).Contains("MaxEffort"), "the old field is not written again");
+
+                var store = new PresetStore(dir);
+                File.WriteAllText(Path.Combine(dir, "x.json"), "{\"Name\":\"x\",\"Settings\":{\"MaxEffort\":true}}", new System.Text.UTF8Encoding(false));
+                Check.Equal(SpeedKind.Slow, store.LoadAll().Single(p => p.Name == "x").Settings.Speed, "old preset on: Slow");
+                File.WriteAllText(Path.Combine(dir, "x.json"), "{\"Name\":\"x\",\"Settings\":{\"MaxEffort\":false}}", new System.Text.UTF8Encoding(false));
+                Check.Equal(SpeedKind.Standard, store.LoadAll().Single(p => p.Name == "x").Settings.Speed, "old preset off: Standard");
             }
             finally { Directory.Delete(dir, true); }
         }

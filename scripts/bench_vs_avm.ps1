@@ -25,6 +25,8 @@ foreach ($exe in @($celv2, "$bin\avmenc.exe", "$bin\avmdec.exe")) {
 }
 New-Item -ItemType Directory -Force $Work | Out-Null
 if (-not $Clip) { $Clip = [IO.Path]::GetFileNameWithoutExtension($Source) }
+# [IO.File] resolves a relative path against the process's folder, which Set-Location does not move.
+$Source = (Resolve-Path $Source).Path
 
 # Size and frame rate from the y4m header.
 $fs = [IO.File]::OpenRead($Source)

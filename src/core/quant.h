@@ -20,7 +20,7 @@ int quantize(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, T
 // quantize()'s cost without writing levels or dequantizing: to compare ways of coding a residual.
 // eob (optional) gets quantize()'s end of block.
 double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx_type = DCT_DCT, int* eob = nullptr,
-                     bool tcq = false, double psy = 0);
+                     bool tcq = false, double psy = 0, int plane = 0);
 // --rd-zero on this thread's frame: zeroing residual by RD (docs/superpowers/specs/2026-11-06-rd-zeroing-design.md). TCQ takes any
 // end of block above the threshold or all zero in one pass of the trellis, the cost holding the end's term; the plain path
 // weighs a block's levels against none.
@@ -35,8 +35,36 @@ constexpr double kBitWeight = 0.2;
 // 0.03 / 0 gave +0.1 / -4.2 / -5.5 / -5.2 / -0.2% BD-rate at qindex 45-180, -0.5 / -7.5 / -10.6 /
 // -11.1 / -6.7% at 30-75; a 1080p anime -1.0 / -4.0 / -4.2 / -3.3 / 0%).
 constexpr double kTcqBitWeight = 0.05;
+// Chroma's weight of a bit in the plain quantizer, set per thread from SeqConfig::uv_bit_weight as g_rd_zero is: 0.14 under
+// --tune animation, 0.0125 otherwise (cell 22d, form D: 0.17 / 0.025 against kBitWeight, 120 frames q100-190, YUV 6:1:1 / Y /
+// SSIMULACRA2 anime -0.67 / +0.29 / -1.29%, live action -5.91 / +2.61 / -7.20%; then 0.14 / 0.0125 against those (2026-11-23):
+// anime -0.81 / +0.34 / -1.31% (worst Y am +0.83%), live action -0.23 / +0.62 / -0.14% (worst Y pa +0.69%)).
+extern thread_local double g_uv_bit_weight;
+// The calling thread's g_rd_zero and g_uv_bit_weight, for a task it hands to another thread (a pool thread has the
+// defaults, and the costs read them). QuantLocalsScope sets them on the task's thread and puts that thread's back after.
+struct QuantLocals {
+  bool rd_zero = g_rd_zero;
+  double uv_bit_weight = g_uv_bit_weight;
+};
+class QuantLocalsScope {
+ public:
+  explicit QuantLocalsScope(const QuantLocals& in) { g_rd_zero = in.rd_zero, g_uv_bit_weight = in.uv_bit_weight; }
+  ~QuantLocalsScope() { g_rd_zero = saved_.rd_zero, g_uv_bit_weight = saved_.uv_bit_weight; }
+  QuantLocalsScope(const QuantLocalsScope&) = delete;
+  QuantLocalsScope& operator=(const QuantLocalsScope&) = delete;
+
+ private:
+  QuantLocals saved_;  // the thread's own, taken before the body sets the caller's
+};
+// The plain quantizer's weight of a bit for a plane, in quantize() / quantize_cost(), their --rd-zero test and the CCTX
+// choice: chroma g_uv_bit_weight, luma kBitWeight. The environment overrides them for experiments: chroma X_UVQW (cell 22d),
+// luma X_YPQW (22i: luma's plain blocks under TCQ, the 1D-class types; IDTX is 2D).
+double plain_bit_weight(int plane);
 // Rough bits of a coefficient level l >= 0, sign included (what quantize() weighs).
 double coeff_level_bits(int l);
+// C2b (exact speedups, tests): how many of es[0..n) get candidates from the TCQ's vector pre-pass that differ (bitwise)
+// from the scalar tcq_cands()'s, as AC coefficients (max_ac, psy), kTcqBitWeight.
+int64_t tcq_pre_mismatches(const double* es, int n, int max_ac, double psy);
 // A 64-point transform codes only the low 32 frequencies (fwd_dct() leaves out the rest): their
 // energy is lost, as squared error in quantizer steps like quantize_cost()'s (0 below 64). res: the
 // residual fwd_dct() transformed with `scale` into coeff.

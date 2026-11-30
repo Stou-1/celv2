@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "core/profile.h"
+#include "core/kernels.h"
 #include "core/threads.h"
 
 extern "C" {
@@ -97,6 +98,11 @@ struct Motion {
 };
 
 }  // namespace
+
+namespace kern {  // tests/checkasm
+int tpl_sad16(const uint8_t* a, int as, const uint8_t* b, int bs) { return sad16(a, as, b, bs); }
+int tpl_sad8(const uint8_t* a, int as, const uint8_t* b, int bs) { return sad8(a, as, b, bs); }
+}  // namespace kern
 
 std::vector<TplStats> tpl_model(const std::vector<TplFrame>& frames, int threads) {
   celv2::StageScope prof(celv2::Stage::Tpl);

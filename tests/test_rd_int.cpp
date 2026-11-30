@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
+#include <thread>
 #include <vector>
 
 #include "check.h"
@@ -12,6 +14,7 @@ extern "C" {
 #include "av2/common/idct.h"
 #include "av2/common/txb_common.h"
 #include "av2/common/quant_common.h"
+#include "av2/common/scan.h"
 #include "av2/encoder/hybrid_fwd_txfm.h"
 #include "config/av2_rtcd.h"
 }
@@ -148,7 +151,7 @@ int tcq_vec_matches_ref() {
   for (int t = 0; t < TX_SIZES_ALL; t++) {
     const TX_SIZE tx = static_cast<TX_SIZE>(t);
     const int w = tx_size_wide[t], h = tx_size_high[t], n = std::min(w, 32) * std::min(h, 32);
-    for (int qi : {1, 40, 100, 130, 190, 255}) {
+    for (int qi = 0; qi <= 255; qi += 5) {
       const int dqv = av2_ac_quant_QTX(qi, 0, 0, kQDepth), sh = 4 + av2_get_tx_scale(tx);
       for (int k = 0; k < 24; k++) {
         if (k < 14) {
@@ -168,6 +171,22 @@ int tcq_vec_matches_ref() {
           const int eb = celv2::rdi::tcq_ref(c, tx, qi, z != 0, lb);
           int bad = 0;
           for (int i = 0; i < n; i++) bad += la[i] != lb[i];
+          // C2: quant_cost() (the pre-pass, the vector sums) field by field against the scalar Viterbi and sums_ref()
+          for (int tcq = 0; tcq < 2; tcq++) {
+            int32_t lq[1024], dqa[1024], dqb[1024];
+            const celv2::rdi::TxCost qa = celv2::rdi::quant_cost(c, 7, tx, qi, tcq != 0, z != 0, lq, dqa);
+            int end = 0;  // the levels' end of block, in scan order
+            for (int i = 0; i < n; i++)
+              if (lq[i]) end = std::max(end, static_cast<int>(get_scan(tx, DCT_DCT)->iscan[i]) + 1);
+            if (tcq) {  // TCQ's levels: the scalar Viterbi's
+              CHECK_EQ(end, eb);
+              for (int i = 0; i < n; i++) CHECK_EQ(lq[i], lb[i]);
+            }
+            const celv2::rdi::TxCost qb = celv2::rdi::sums_ref(c, 7, lq, end, tx, qi, tcq != 0, dqb);
+            CHECK_EQ(qa.d, qb.d);
+            CHECK_EQ(qa.bits, qb.bits);
+            for (int i = 0; i < n; i++) CHECK_EQ(dqa[i], dqb[i]);
+          }
           if (bad || ea != eb) std::fprintf(stderr, "size %d q %d case %d rd_zero %d: end %d / %d, %d levels differ\n", t, qi, k, z, ea, eb, bad);
           CHECK_EQ(ea, eb);
           CHECK_EQ(bad, 0);
@@ -177,6 +196,38 @@ int tcq_vec_matches_ref() {
     }
   }
   std::printf("tcq: %lld blocks equal\n", blocks);
+  return 0;
+}
+
+// C2: tcq_vec()'s candidate pre-pass equals cands_of() for every X below 2^24 at 6 qindexes, and above, where its
+// lanes go back to cands_of() (clamped levels, levels past the bits table, X >= 2^25).
+int cands_pre_pass_exact() {
+  const int qis[6] = {1, 40, 100, 130, 190, 255};
+  int64_t bad[6] = {};
+  std::vector<std::thread> ts;  // a qindex a thread (100 M candidates in all)
+  for (int i = 0; i < 6; i++)
+    ts.emplace_back([&, i] {
+      bad[i] = celv2::rdi::cands_mismatches(qis[i], 0, int64_t{1} << 24) +
+               celv2::rdi::cands_mismatches(qis[i], (int64_t{1} << 25) - 4096, (int64_t{1} << 25) + 4096) +
+               celv2::rdi::cands_mismatches(qis[i], INT32_MAX - 8191, INT32_MAX);
+    });
+  for (std::thread& t : ts) t.join();
+  for (int i = 0; i < 6; i++) CHECK_EQ(bad[i], 0);
+  return 0;
+}
+
+// C2b: the coder's TCQ candidate pre-pass equals tcq_cands() bit for bit: e at fine fractions, on and about the
+// rounding points (k and k + 1/2), large and past the pre-pass's range, with and without psy, clamped and not.
+int tcq_pre_exact() {
+  std::vector<double> es;
+  for (int i = 0; i < 400000; i++) es.push_back(rnd(0, 1 << 20) / 4096.0);
+  for (int k = 0; k < 300; k++)
+    for (const double d : {-1e-9, -1e-15, 0.0, 1e-15, 1e-9})
+      es.push_back(std::max(0.0, k + d)), es.push_back(std::max(0.0, k + 0.5 + d));
+  for (const double big : {1e6, 1073741823.0, 1073741824.0, 2e9}) es.push_back(big);
+  while (es.size() % 4) es.push_back(1.25);
+  for (const int max_ac : {3, 100, 253, 254, 255, 2000, 0x7fffff})
+    for (const double psy : {0.0, 0.25}) CHECK_EQ(tcq_pre_mismatches(es.data(), static_cast<int>(es.size()), max_ac, psy), 0);
   return 0;
 }
 
@@ -206,6 +257,8 @@ int main() {
   fails += RUN(dropped_near_exact);
   fails += RUN(flat_is_dc);
   fails += RUN(tcq_vec_matches_ref);
+  fails += RUN(cands_pre_pass_exact);
+  fails += RUN(tcq_pre_exact);
   fails += RUN(costs_of_simple_blocks);
   if (fails) std::fprintf(stderr, "%d test(s) failed\n", fails);
   return fails ? 1 : 0;

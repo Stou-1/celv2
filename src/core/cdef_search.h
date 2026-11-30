@@ -19,10 +19,11 @@ void cdef_block_errors(const uint16_t* in, bool luma, int dir, int var, int damp
 // The frame's strength set, 1 to 8 (luma, chroma) pairs in use order (the most used first), and each group's index
 // into it (docs/superpowers/specs/2026-11-10-cdef-per-unit-design.md): err[(g * 2 + p) * kCdefStrengths + s] is
 // group g's squared error at plane type p (0 luma, 1 chroma) and strength s; J = error + sse_per_bit x the header's
-// and the indices' bits. Empty when the frame does better unfiltered (index untouched).
+// and the indices' bits. Empty when the frame does better unfiltered (index untouched). j: that J (unfiltered: the error).
 struct CdefPair {
   int luma, chroma;
 };
-std::vector<CdefPair> cdef_choose_set(const int64_t* err, int groups, double sse_per_bit, std::vector<int8_t>* index);
+std::vector<CdefPair> cdef_choose_set(const int64_t* err, int groups, double sse_per_bit, std::vector<int8_t>* index,
+                                      double* j = nullptr);
 
 }  // namespace celv2

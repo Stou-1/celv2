@@ -12,11 +12,15 @@
 #include <condition_variable>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <immintrin.h>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <atomic>
+#include <iterator>
 
 #include "bitstream/frame_header.h"
 #include "bitstream/obu.h"
@@ -26,7 +30,9 @@
 #include "core/quant.h"
 #include "core/rd_pass.h"
 #include "core/real_trellis.h"
+#include "core/residual.h"
 #include "core/global_motion.h"
+#include "core/kernels.h"
 #include "gpu/sb_blocks.h"
 #include "core/threads.h"
 #include "core/ist.h"
@@ -198,6 +204,11 @@ void calc_subpel_params_and_extend(const MV* const src_mv, InterPredParams* cons
 
 }  // namespace
 
+namespace celv2::kern {  // tests/checkasm
+int64_t satd_src(const uint8_t* s, ptrdiff_t ss, const uint16_t* d, ptrdiff_t ds, int w, int h) { return ::satd_src(s, ss, d, ds, w, h); }
+int64_t satd_src(const uint16_t* s, ptrdiff_t ss, const uint16_t* d, ptrdiff_t ds, int w, int h) { return ::satd_src(s, ss, d, ds, w, h); }
+}  // namespace celv2::kern
+
 
 // Codes one tile: the decoder's per-tile state (CodecState::xd(t), its CDFs, its MC buffers) and
 // this walk's own state, so tiles can be coded on different threads.
@@ -266,11 +277,51 @@ class TileCoder {
   int node_holding(int row, int col, int high, int wide) const;
   void code_partition(int mi_row, int mi_col, BLOCK_SIZE bsize, PARTITION_TREE* ptree);
   void trial_64(int mi_row, int mi_col, PARTITION_TREE* ptree);
-  double block_sse(int p, int mi_row, int mi_col) const;
+  // --block128 (docs/superpowers/specs/2026-11-16-block-128-design.md): the superblock coded as one 128 intra block in
+  // each offered mode and as its four quarters; the cheaper kept. True: the superblock is coded (the quarters won).
+  bool trial_128(int mi_row, int mi_col, PARTITION_TREE* ptree);
+  // What coding the square of n mi at (mi_row, mi_col) under ptree changes, taken at construction; restore() puts it
+  // back (any number of times). Snapshots nest: one taken inside another's coding restores only its own.
+  class Snapshot;
+  // Squared error of the w x h block's reconstruction (luma samples) in plane p against the source, inside the frame.
+  double block_sse(int p, int mi_row, int mi_col, int w = 64, int h = 64) const;
+  // trial_64()'s lambda at the superblock's qindex.
+  double trial_lambda() const;
   int sb_row_ = 0, sb_col_ = 0, pick_[4] = {};
   bool trying_ = false;
+  // X_C1B_LOG=<file> (C1b sizing observer, log only; plan b4d30e7 item 3): code_block() scores, before the block is
+  // coded, NEAR_NEARMV with optical flow and no residual on the skip-mode pair and on every pair holding the decision's
+  // reference (c1b_eval()), puts everything back, and once the block is coded logs it with its own J (c1b_log()).
+  struct C1bEval {
+    int npairs = 0, n = 0;
+    BlockWriter::C1bPair pairs[INTER_REFS_PER_FRAME + 1];
+    BlockWriter::C1bCand cand[128];
+    double sse[128] = {};
+  };
+  void c1b_eval(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize, PARTITION_TREE* parent,
+                const BlockDecision& d, C1bEval& ev);
+  void c1b_log(int mi_row, int mi_col, BLOCK_SIZE bsize, const C1bEval* ev, double bits);
+  std::unique_ptr<AV2_COMMON> c1b_cm_;  // the frame's AV2_COMMON with optical flow switchable (c1b_eval()'s)
+  struct C1bOut {  // the row's lines, appended to the log once
+    std::string s;
+    ~C1bOut();
+  } c1b_out_;
   void code_block(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize,
                   PARTITION_TREE* ptree, const BlockDecision& d);
+  void code_block_once(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize,
+                       PARTITION_TREE* ptree, const BlockDecision& d);
+  // --skip-txfm: code_block()'s probe; code_inter_block() leaves the log's bits and the three planes' squared error once
+  // the block is predicted, before its residual (-1: no inter block).
+  bool probe_ = false;
+  double probe_bits_ = -1, probe_sse_ = -1;
+  // The probe's prediction: the MB_MODE_INFO before it (skip_txfm zeroed) and after it (BAWP writes into it), and each
+  // plane's predicted block. The second pass copies it where its MB_MODE_INFO before prediction is the same: AVM's
+  // predictors read the mode info (never skip_txfm), the references and pixels outside the block, none of which the
+  // first pass changed, and leave only dst, the mode info and xd's scratch, which nothing reads before writing.
+  bool pred_saved_ = false, pred_reuse_ = false;
+  MB_MODE_INFO pred_in_, pred_out_;
+  std::vector<uint16_t> pred_px_;
+  std::vector<SUBMB_INFO> skip_subs_ = std::vector<SUBMB_INFO>(MAX_MIB_SIZE * MAX_MIB_SIZE);  // code_block()'s saved SUBMB_INFOs
   void code_intra_txb(int plane, int blk_row, int blk_col, TX_SIZE tx_size);
   // BlockWriter::IntraCost: the current block's luma prediction with joint mode `joint` (its
   // largest transform block, predicted into dst as code_intra_txb does), SATD against the source.
@@ -297,11 +348,26 @@ class TileCoder {
   // code_inter_block does).
   void predict_luma();
   // BlockWriter::RdCost: predict_luma(), then the luma residual at its largest transform size by DCT
-  // quantize_cost() (squared error in steps plus weighted level bits), stopping past bound.
-  double pred_rd(double bound);
+  // quantize_cost() (squared error in steps plus weighted level bits), stopping past bound. peak: the largest running
+  // total it compared with bound (> bound: cut there).
+  double pred_rd(double bound, double* peak);
+  // pred_rd() memoised per block (code_block() clears it; both --skip-txfm passes share it). Its value depends on the
+  // MB_MODE_INFO but skip_txfm (AVM's predictors never read it), the block's fixed state, and the bound only through
+  // the early return: a query hits on equal bytes and the same bound, or an entry not cut whose peak is within the
+  // bound. A hit puts back the bytes pred_rd() left (BAWP's alpha / beta) and skips predict_luma(): code_inter_block()
+  // predicts every plane again before it reads dst.
+  struct RdMemo {
+    MB_MODE_INFO in, out;  // in: skip_txfm zeroed
+    double bound, v, peak;
+    RdMemo() {}  // left uninitialised: every field is written before it is read
+  };
+  std::vector<RdMemo> rd_memo_;
+  double pred_rd_memo(double bound);
   // The source minus dst (stride dst_stride) over a tx_size block of plane, edge pixels repeated.
   void residual_of(int plane, TX_SIZE tx_size, const uint16_t* dst, int dst_stride, int16_t* res) const;
   void code_inter_block(BLOCK_SIZE bsize);
+  // decode_token_recon_block() for a block with skip_txfm: nothing coded, the states the decoder leaves.
+  void code_skip_block(BLOCK_SIZE bsize, int plane_start, int plane_end);
   // The luma partition of the inter block's max-size transform unit at (blk_row, blk_col) whose
   // parts' DCT quantize() costs (on the prediction in dst) plus partition bits are least.
   TX_PARTITION_TYPE choose_tx_partition(BLOCK_SIZE bsize, TX_SIZE max_tx, int blk_row, int blk_col);
@@ -366,7 +432,6 @@ class TileCoder {
   void import_forward(const int16_t* res, int w, TX_SIZE tx, TX_TYPE primary, int plane, tran_low_t* out);
   void import_residual(int plane, TX_SIZE tx, uint16_t* dst, int dst_stride, int blk_row, int blk_col);
   void import_residual_uv(TX_SIZE tx, int blk_row, int blk_col);
-  void import_skip_block(BLOCK_SIZE bsize, int plane_start, int plane_end);
   int import_levels(const OracleTx* t, TX_SIZE tx, tran_low_t* q, tran_low_t* dq) const;
 #endif
 };
@@ -389,17 +454,57 @@ void TileCoder::code_inter_block(BLOCK_SIZE bsize) {
     av2_setup_pre_planes(xd, ref, &ref_buf->buf, xd->mi_row, xd->mi_col, sf, num_planes,
                          &mbmi->chroma_ref_info);
   }
-  if (mbmi->refinemv_flag || mbmi->morph_pred) throw std::runtime_error("unsupported inter prediction tool");
+  if (mbmi->morph_pred) throw std::runtime_error("unsupported inter prediction tool");
+  if (probe_) {
+    std::memcpy(&pred_in_, mbmi, sizeof pred_in_);
+    std::memset(pred_in_.skip_txfm, 0, sizeof pred_in_.skip_txfm);
+  } else if (pred_reuse_) {
+    MB_MODE_INFO k;
+    std::memcpy(&k, mbmi, sizeof k);
+    std::memset(k.skip_txfm, 0, sizeof k.skip_txfm);
+    // Not where the prediction refines (refinemv, optical flow): the RD trials rewrite the refined MVs copy_frame_mvs() reads.
+    pred_reuse_ = !std::memcmp(&k, &pred_in_, sizeof k) && !mbmi->refinemv_flag && !opfl_allowed_cur_pred_mode(cm, xd, mbmi);
+    if (pred_reuse_) {
+      int8_t skip[sizeof mbmi->skip_txfm];
+      std::memcpy(skip, mbmi->skip_txfm, sizeof skip);
+      std::memcpy(mbmi, &pred_out_, sizeof pred_out_);
+      std::memcpy(mbmi->skip_txfm, skip, sizeof skip);
+    }
+  }
+  // dec_build_inter_predictor(): the refinemv sub-blocks start from the coded pair.
+  int need_subblock_mvs = xd->is_chroma_ref && mbmi->refinemv_flag && !is_intrabc_block(mbmi, xd->tree_type);
+  if (need_subblock_mvs && default_refinemv_modes(mbmi))
+    need_subblock_mvs &= mbmi->comp_group_idx == 0 && mbmi->interinter_comp.type == COMPOUND_AVERAGE;
+  if (need_subblock_mvs)
+    fill_subblock_refine_mv(xd->refinemv_subinfo, xd->plane[0].width, xd->plane[0].height, mbmi->mv[0].as_mv,
+                            mbmi->mv[1].as_mv);
+  size_t px = 0;
   for (int plane = 0; plane < num_planes; ++plane) {
     if (plane && !xd->is_chroma_ref) break;
-    av2_build_inter_predictors(cm, xd, plane, mbmi, nullptr, 0, 1, xd->plane[plane].width,
-                               xd->plane[plane].height, xd->mi_col * MI_SIZE,
+    struct macroblockd_plane* const pd = &xd->plane[plane];
+    if (pred_reuse_) {
+      if (plane == AVM_PLANE_Y) std::memset(xd->mv_refined, 0, sizeof xd->mv_refined);  // as av2_build_inter_predictors()
+      for (int r = 0; r < pd->height; r++, px += pd->width)
+        std::copy_n(&pred_px_[px], pd->width, pd->dst.buf + static_cast<size_t>(r) * pd->dst.stride);
+      continue;
+    }
+    av2_build_inter_predictors(cm, xd, plane, mbmi, nullptr, 0, 1, pd->width, pd->height, xd->mi_col * MI_SIZE,
                                xd->mi_row * MI_SIZE, mc_buf_, calc_subpel_params_and_extend);
     blend_interintra(plane);
+    if (probe_) {
+      pred_px_.resize(px + static_cast<size_t>(pd->width) * pd->height);
+      for (int r = 0; r < pd->height; r++, px += pd->width)
+        std::copy_n(pd->dst.buf + static_cast<size_t>(r) * pd->dst.stride, pd->width, &pred_px_[px]);
+    }
   }
-#ifdef CELV2_ORACLE
-  if (mbmi->skip_txfm[0]) return import_skip_block(bsize, plane_start, plane_end);  // L5 on
-#endif
+  if (probe_) std::memcpy(&pred_out_, mbmi, sizeof pred_out_), pred_saved_ = true;
+  pred_reuse_ = false;
+  if (probe_) {
+    probe_bits_ = bw_->log()->bits(), probe_sse_ = 0;
+    for (int p = 0; p < num_planes; p++)
+      probe_sse_ += block_sse(p, xd->mi_row, xd->mi_col, block_size_wide[bsize], block_size_high[bsize]);
+  }
+  if (mbmi->skip_txfm[0]) return code_skip_block(bsize, plane_start, plane_end);  // --skip-txfm, oracle L5
   // parse_decode_block(): each max-size luma transform unit's partition, by the cost of its parts.
   if (cm->features.tx_mode == TX_MODE_SELECT && block_signals_txsize(bsize)) {
     const TX_SIZE max_tx = max_txsize_rect_lookup[bsize];
@@ -410,7 +515,7 @@ void TileCoder::code_inter_block(BLOCK_SIZE bsize) {
 #endif
         bw_->tx_partition(max_tx, idy, idx, choose_tx_partition(bsize, max_tx, idy, idx));
   }
-  // Residual (skip_txfm is always 0 in celv2).
+  // Residual.
   const int max_blocks_wide = max_block_wide(xd, bsize, 0);
   const int max_blocks_high = max_block_high(xd, bsize, 0);
   const int mu_blocks_wide = AVMMIN(max_blocks_wide, mi_size_wide[BLOCK_64X64]);
@@ -463,6 +568,21 @@ void TileCoder::code_inter_block(BLOCK_SIZE bsize) {
                 }
               }
           }
+}
+
+void TileCoder::code_skip_block(BLOCK_SIZE bsize, int plane_start, int plane_end) {
+  AV2_COMMON* const cm = cm_;
+  MACROBLOCKD* const xd = xd_;
+  MB_MODE_INFO* const mbmi = xd->mi[0];
+  av2_reset_entropy_context(xd, bsize, av2_num_planes(cm));
+  av2_init_txk_skip_array(cm, xd->mi_row, xd->mi_col, bsize, 1, xd->tree_type, &mbmi->chroma_ref_info, plane_start, plane_end);
+  if (is_cctx_enabled(cm, xd) && xd->is_chroma_ref) {
+    const struct macroblockd_plane* const pd = &xd->plane[AVM_PLANE_U];
+    const BLOCK_SIZE uv = get_mb_plane_block_size(xd, mbmi, AVM_PLANE_U, pd->subsampling_x, pd->subsampling_y);
+    int row_offset, col_offset;
+    get_chroma_mi_offsets(xd, &row_offset, &col_offset);
+    update_cctx_array(xd, 0, 0, row_offset, col_offset, get_vartx_max_txsize(xd, uv, AVM_PLANE_U), CCTX_NONE);
+  }
 }
 
 double TileCoder::psy_scale_at(const uint16_t* dst, int dst_stride, TX_SIZE tx) const {
@@ -518,6 +638,8 @@ TX_PARTITION_TYPE TileCoder::choose_tx_partition(BLOCK_SIZE bsize, TX_SIZE max_t
   const int uw = tx_size_wide[max_tx], uh = tx_size_high[max_tx];
   int16_t res[64 * 64];
   auto fill = [&](const auto& sp) {
+    if (y0 + uh <= src_->ph && x0 + uw <= src_->pw)  // inside the padded source: no clamping
+      return celv2::residual16(&sp[static_cast<size_t>(y0) * src_->stride_y() + x0], src_->stride_y(), dst, pd->dst.stride, uw, uh, res);
     for (int r = 0; r < uh; r++) {
       const auto* const s = &sp[static_cast<size_t>(std::min(y0 + r, src_->ph - 1)) * src_->stride_y()];
       for (int c = 0; c < uw; c++) res[r * uw + c] = static_cast<int16_t>(s[std::min(x0 + c, src_->pw - 1)] - dst[r * pd->dst.stride + c]);
@@ -575,7 +697,8 @@ TX_PARTITION_TYPE TileCoder::choose_intra_tx_partition(BLOCK_SIZE bsize, bool ke
     for (int r = r0; r < std::min(r0 + h, bh); r++)
       for (int c = c0; c < std::min(c0 + w, bw); c++) dst[r * stride + c] = src_at(r, c);
   };
-  std::vector<uint16_t> saved(static_cast<size_t>(bw) * bh);
+  static thread_local std::vector<uint16_t> saved;  // every element written below; the thread's buffer (T35: malloc time)
+  saved.resize(static_cast<size_t>(bw) * bh);
   for (int r = 0; r < bh; r++) std::copy(dst + r * stride, dst + r * stride + bw, saved.begin() + static_cast<size_t>(r) * bw);
   const struct {
     TX_PARTITION_TYPE p;
@@ -604,9 +727,15 @@ TX_PARTITION_TYPE TileCoder::choose_intra_tx_partition(BLOCK_SIZE bsize, bool ke
       mbmi->tx_size = subs[i];
       bw_->pre_txb(AVM_PLANE_Y, subs[i]);
       av2_predict_intra_block_facade(cm_, xd, AVM_PLANE_Y, bc, br, subs[i]);
-      for (int r = 0; r < th; r++)
-        for (int c = 0; c < tw; c++)
-          res[r * tw + c] = static_cast<int16_t>(r0 + r < bh && c0 + c < bw ? src_at(r0 + r, c0 + c) - dst[(r0 + r) * stride + c0 + c] : 0);
+      if (r0 + th <= bh && c0 + tw <= bw) {  // inside the block and the padded source: no clamping
+        const size_t at = static_cast<size_t>(y0 + r0) * src_->stride_y() + x0 + c0;
+        if (src_->bit_depth > 8) celv2::residual16(&src_->hy[at], src_->stride_y(), &dst[r0 * stride + c0], stride, tw, th, res);
+        else celv2::residual16(&src_->y[at], src_->stride_y(), &dst[r0 * stride + c0], stride, tw, th, res);
+      } else {
+        for (int r = 0; r < th; r++)
+          for (int c = 0; c < tw; c++)
+            res[r * tw + c] = static_cast<int16_t>(r0 + r < bh && c0 + c < bw ? src_at(r0 + r, c0 + c) - dst[(r0 + r) * stride + c0 + c] : 0);
+      }
       // DCT, quantized as residual_code() quantizes, and reconstructed for the parts after it.
       tran_low_t coeff[1024], qcoeff[1024], dqcoeff[MAX_TX_SQUARE];
       std::memset(dqcoeff, 0, sizeof(tran_low_t) * tx_size_2d[subs[i]]);
@@ -924,7 +1053,7 @@ double TileCoder::intra_uv_rd(UV_PREDICTION_MODE uv) {
     const double scale = enc_.coef_scale(plane, tx, xd);
     fwd_dct(res, w, tx, scale, coeff);
     total += quantize_cost(coeff, tx, q_, DCT_DCT, nullptr, tcq_enable(cm_->features.tcq_mode, 0, plane, TX_CLASS_2D),
-                           plane ? 0 : trellis_) +
+                           plane ? 0 : trellis_, plane) +
              dropped_cost(res, w, tx, scale, coeff, q_);
   }
   return total;
@@ -970,11 +1099,7 @@ void TileCoder::residual_of(int plane, TX_SIZE tx_size, const uint16_t* dst, int
   const int w = tx_size_wide[tx_size], h = tx_size_high[tx_size];
   auto fill = [&](const auto& sp) {
     if (y0 + h <= sh && x0 + w <= sw) {  // inside the padded source: no clamping
-      for (int r = 0; r < h; r++) {
-        const auto* s = &sp[static_cast<size_t>(y0 + r) * ss + x0];
-        const uint16_t* d = dst + r * dst_stride;
-        for (int c = 0; c < w; c++) res[r * w + c] = static_cast<int16_t>(s[c] - d[c]);
-      }
+      celv2::residual16(&sp[static_cast<size_t>(y0) * ss + x0], ss, dst, dst_stride, w, h, res);
     } else {
       for (int r = 0; r < h; r++)
         for (int c = 0; c < w; c++) {
@@ -989,7 +1114,37 @@ void TileCoder::residual_of(int plane, TX_SIZE tx_size, const uint16_t* dst, int
 
 // Luma only: adding chroma changed anime A 1080p (120 frames, qindex 130 / 190) by +0.5% / -0.7% in
 // bytes at -0.01 / +0.04 dB, at 0.87x the encode speed.
-double TileCoder::pred_rd(double bound) {
+double TileCoder::pred_rd_memo(double bound) {
+  MB_MODE_INFO* const mbmi = xd_->mi[0];
+  const bool stats = celv2::rd_stats();
+  if (stats) celv2::count(celv2::Count::PredRdCalls);
+  RdMemo& k = rd_memo_.emplace_back();  // the query; popped on a hit
+  std::memcpy(&k.in, mbmi, sizeof k.in);
+  std::memset(k.in.skip_txfm, 0, sizeof k.in.skip_txfm);
+  for (size_t i = 0; i + 1 < rd_memo_.size(); i++) {
+    const RdMemo& e = rd_memo_[i];
+    const MB_MODE_INFO& a = e.in;
+    if (a.mode != k.in.mode || a.ref_frame[0] != k.in.ref_frame[0] || a.ref_frame[1] != k.in.ref_frame[1] ||
+        a.mv[0].as_int != k.in.mv[0].as_int || a.mv[1].as_int != k.in.mv[1].as_int || a.interp_fltr != k.in.interp_fltr ||
+        a.motion_mode != k.in.motion_mode)
+      continue;
+    if (!(e.bound == bound || (e.peak <= e.bound && e.peak <= bound)) || std::memcmp(&a, &k.in, sizeof a)) continue;
+    int8_t skip[sizeof mbmi->skip_txfm];
+    std::memcpy(skip, mbmi->skip_txfm, sizeof skip);
+    std::memcpy(mbmi, &e.out, sizeof e.out);
+    std::memcpy(mbmi->skip_txfm, skip, sizeof skip);
+    const double v = e.v;
+    rd_memo_.pop_back();
+    if (stats) celv2::count(celv2::Count::PredRdHits);
+    return v;
+  }
+  k.bound = bound;
+  k.v = pred_rd(bound, &k.peak);
+  std::memcpy(&k.out, mbmi, sizeof k.out);
+  return k.v;
+}
+
+double TileCoder::pred_rd(double bound, double* peak) {
   AV2_COMMON* const cm = cm_;
   MACROBLOCKD* const xd = xd_;
   MB_MODE_INFO* const mbmi = xd->mi[0];
@@ -1001,6 +1156,7 @@ double TileCoder::pred_rd(double bound) {
   int16_t res[64 * 64];
   tran_low_t coeff[1024];
   double total = 0;
+  *peak = 0;
   for (int r = 0; r < max_block_high(xd, bsize, 0); r += tx_size_high_unit[tx])
     for (int c = 0; c < max_block_wide(xd, bsize, 0); c += tx_size_wide_unit[tx]) {
       const uint16_t* const at = &pd->dst.buf[(r * pd->dst.stride + c) << MI_SIZE_LOG2];
@@ -1013,6 +1169,7 @@ double TileCoder::pred_rd(double bound) {
         total += quantize_cost(coeff, tx, q_, DCT_DCT, nullptr, tcq, trellis_) +
                  dropped_cost(res, tx_size_wide[tx], tx, scale, coeff, q_);
       }
+      *peak = std::max(*peak, total);
       if (total > bound) return total;
     }
   return total;
@@ -1210,7 +1367,7 @@ void TileCoder::residual_code_uv(TX_SIZE tx_size, int blk_row, int blk_col) {
     // BlockWriter::coeffs() codes the type only where U keeps a level (not an intra DC alone).
     const bool coded = e[0] > 0 && (is_inter || e[0] != 1);
     if (t != CCTX_NONE && !coded) continue;
-    if (coded) cost += kBitWeight * symbol_bits(xd->tile_ctx->cctx_type_cdf, t);
+    if (coded) cost += plain_bit_weight(AVM_PLANE_U) * symbol_bits(xd->tile_ctx->cctx_type_cdf, t);
     if (cost >= best) continue;
     best = cost, chosen = t, eob[0] = e[0], eob[1] = e[1];
     std::memcpy(q, try_q, sizeof(q));
@@ -1423,6 +1580,20 @@ void Encoder::side_costs(SideCosts& o) const {
                 mean(NUM_CTX_NON_JOINT_TYPE, [&](int c) {
                   return bits(fc->inter_compound_mode_non_joint_type_cdf[c], INTER_COMPOUND_OFFSET(NEW_NEWMV));
                 }));
+  // X_UV part 3: BlockWriter's chroma mode symbols (uv_bits(), the CfL flag, read_cfl_alphas()).
+  const auto& seq = cm->seq_params;
+  const bool cfl_coded = seq.enable_cfl_intra || seq.enable_mhccp;
+  for (int ctx = 0; ctx < 2; ctx++)
+    for (int i = 0; i < UV_INTRA_MODES - 1; i++) {
+      const int first = std::min(i, CHROMA_INTRA_MODE_INDEX_COUNT - 1);
+      o.uv_mode[ctx][i] = q(bits(fc->uv_mode_cdf[ctx], first) + (first == CHROMA_INTRA_MODE_INDEX_COUNT - 1 ? 3 : 0) +
+                            (cfl_coded ? mean(CFL_CONTEXTS, [&](int c) { return bits(fc->cfl_cdf[c], 0); }) : 0));
+    }
+  o.cfl_head = q(mean(CFL_CONTEXTS, [&](int c) { return bits(fc->cfl_cdf[c], 1); }) +
+                 (seq.enable_mhccp && seq.enable_cfl_intra ? bits(fc->cfl_mhccp_cdf, 0) : 0) + bits(fc->cfl_index_cdf, CFL_EXPLICIT));
+  for (int js = 0; js < CFL_JOINT_SIGNS; js++) o.cfl_sign[js] = q(bits(fc->cfl_sign_cdf, js));
+  for (int c = 0; c < CFL_ALPHA_CONTEXTS; c++)
+    for (int a = 0; a < CFL_ALPHABET_SIZE; a++) o.cfl_alpha[c][a] = q(bits(fc->cfl_alpha_cdf[c], a));
 }
 
 double Encoder::luma_scale(TX_SIZE tx) {
@@ -1518,7 +1689,7 @@ static SbDecision compose_sb(const DecisionMap& dm, int sb_col, int sb_row, cons
 
 void TileCoder::code_row(BlockWriter& bw, int mi_row, int r, Wavefront& wf) {
   bw_ = &bw;
-  g_rd_zero = enc_.cfg_.rd_zero;
+  g_rd_zero = enc_.cfg_.rd_zero, g_uv_bit_weight = enc_.cfg_.uv_bit_weight;
   const SeqConfig& cfg = enc_.cfg_;
   auto intra_lambda = [&](int q) { return lambda_q8(cfg.qindex_8bit(q)) << (2 * (cfg.bit_depth - 8)); };
 #ifdef CELV2_ORACLE
@@ -1541,7 +1712,7 @@ void TileCoder::code_row(BlockWriter& bw, int mi_row, int r, Wavefront& wf) {
   bw.set_cfl_factor(cfg.cfl_rd ? 1.0 : 1.2);
   if (cfg.cfl_rd && own) bw.set_uv_rd([this](UV_PREDICTION_MODE uv) { return intra_uv_rd(uv); });
   if (!frame_is_intra_only(cm_) && own)
-    bw.set_inter_search([this](double bound) { return pred_rd(bound); });
+    bw.set_inter_search([this](double bound) { return pred_rd_memo(bound); });
   if (cfg.warp)
     bw.set_motion_field([this](int r, int x, int y, MV* mv) {
       const int s = dm_.sb_size, sc = x / s, sr = y / s;
@@ -1605,7 +1776,8 @@ void TileCoder::code_row(BlockWriter& bw, int mi_row, int r, Wavefront& wf) {
       xd_->tree_type = SHARED_PART;
       av2_reset_ptree_in_sbi(xd_->sbi, xd_->tree_type);
       bw.lr_units(mi_row, mi_col, cm_->sb_size);
-      code_partition(mi_row, mi_col, cm_->sb_size, xd_->sbi->ptree_root[av2_get_sdp_idx(xd_->tree_type)]);
+      PARTITION_TREE* const root = xd_->sbi->ptree_root[av2_get_sdp_idx(xd_->tree_type)];
+      if (sb_ != &composed_ || !trial_128(mi_row, mi_col, root)) code_partition(mi_row, mi_col, cm_->sb_size, root);
       wf.finish(r, *xd_->tile_ctx);
     }
   }
@@ -1617,7 +1789,7 @@ int Encoder::sb_px() const { return block_size_wide[st_->cm()->seq_params.sb_siz
 int Encoder::tile_rows() const { return st_->cm()->tiles.rows; }
 
 int Encoder::tile_threads() const {
-  const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+  const unsigned hw = static_cast<unsigned>(celv2::hw_threads());
   const int n = st_->num_tiles();
   return std::min({n, static_cast<int>(hw), cfg_.threads > 0 ? cfg_.threads : n});
 }
@@ -1636,7 +1808,19 @@ std::vector<int> Encoder::begin(const FrameSpec& f) {
   map_ = f.map;
   ibc_ = f.ibc;
   st_->begin_frame(f);
+#ifdef CELV2_MVS_GATE
+  std::vector<int> hints = st_->ref_display_hints();
+  mvs_key_ = celv2::mvs::frame_key(display_order_hint(), hints);
+  return hints;
+#else
   return st_->ref_display_hints();
+#endif
+}
+
+int Encoder::primary_display() const {
+  AV2_COMMON* const cm = st_->cm();
+  if (key_ || cm->features.primary_ref_frame == PRIMARY_REF_NONE) return -1;
+  return static_cast<int>(get_primary_ref_frame_buf(cm, cm->features.primary_ref_frame)->display_order_hint);
 }
 
 std::vector<uint8_t> Encoder::show_existing(int display_order_hint) {
@@ -1680,6 +1864,114 @@ static void set_global_motion(AV2_COMMON* cm, const Frame420& src, int* dist) {
   std::memcpy(cm->cur_frame->global_motion, cm->global_motion, INTER_REFS_PER_FRAME * sizeof(WarpedMotionParams));
 }
 
+namespace {
+// --interp-filter 2 (0-D cell 3): the inter frame's filter, of the regular, smooth and sharp kernels the one whose luma
+// predictions of the decision map's inter blocks (the RD pass's MVs and references, two averaged) are nearest the source
+// in squared error, ties to the earlier; a block whose MVs are whole samples predicts the same under each and is left
+// out. What the coder changes after the pass (its alternative trees, skip mode, warp) is not seen.
+// The squared error against the source of plane's prediction of a decision map block (x, y, w x h in the plane's samples)
+// with filter f: av2_get_interp_filter_params_with_block_size()'s kernel at the MV's phase (1/8-pel luma MVs: luma's
+// sixteenth, chroma's), edge samples repeated, rounded once as rd_pass.cpp's predict_chroma(); two references averaged.
+class BlockPredictor {
+ public:
+  BlockPredictor(const AV2_COMMON* cm, const Frame420& src, int n)
+      : cm_(cm), src_(src), hs_(static_cast<size_t>(n + SUBPEL_TAPS - 1) * n), pred_{std::vector<int>(n * n), std::vector<int>(n * n)} {}
+  double sse(int plane, InterpFilter f, const BlockDecision& b, int x, int y, int w, int h) {
+    const bool two = b.ref2 != BlockDecision::kSingleRef;
+    predict(plane, f, b.ref, b.mv_row, b.mv_col, x, y, w, h, pred_[0].data());
+    if (two) predict(plane, f, b.ref2, b.mv2_row, b.mv2_col, x, y, w, h, pred_[1].data());
+    const int bd = cm_->seq_params.bit_depth;
+    const size_t stride = plane ? src_.stride_uv() : src_.stride_y();
+    const uint8_t* const s8 = (plane == 0 ? src_.y : plane == 1 ? src_.u : src_.v).data();
+    const uint16_t* const s16 = bd > 8 ? (plane == 0 ? src_.hy : plane == 1 ? src_.hu : src_.hv).data() : nullptr;
+    double total = 0;
+    for (int i = 0; i < h; i++)
+      for (int j = 0; j < w; j++) {
+        const int p = two ? (pred_[0][i * w + j] + pred_[1][i * w + j] + 1) >> 1 : pred_[0][i * w + j];
+        const size_t o = static_cast<size_t>(y + i) * stride + x + j;
+        const int e = (s16 ? s16[o] : s8[o]) - p;
+        total += static_cast<double>(e) * e;
+      }
+    return total;
+  }
+
+ private:
+  void predict(int plane, InterpFilter f, int ref, int mv_row, int mv_col, int x, int y, int w, int h, int* out) {
+    const int n_refs = cm_->ref_frames_info.num_total_refs, top = (1 << cm_->seq_params.bit_depth) - 1;
+    const YV12_BUFFER_CONFIG& rb = get_ref_frame_buf(cm_, static_cast<MV_REFERENCE_FRAME>(std::min(ref, n_refs - 1)))->buf;
+    const uint16_t* const base = plane == 0 ? rb.y_buffer : plane == 1 ? rb.u_buffer : rb.v_buffer;
+    const int stride = plane ? rb.uv_stride : rb.y_stride, pw = plane ? rb.uv_crop_width : rb.y_crop_width,
+              ph = plane ? rb.uv_crop_height : rb.y_crop_height;
+    const int sh = plane ? 4 : 3, mul = plane ? 1 : 2;  // whole samples, sixteenths
+    const InterpFilterParams* const px = av2_get_interp_filter_params_with_block_size(f, w);
+    const InterpFilterParams* const py = av2_get_interp_filter_params_with_block_size(f, h);
+    const int16_t* const kx = av2_get_interp_filter_subpel_kernel(px, (mv_col * mul) & SUBPEL_MASK);
+    const int16_t* const ky = av2_get_interp_filter_subpel_kernel(py, (mv_row * mul) & SUBPEL_MASK);
+    const int nx = px->taps, ny = py->taps;
+    const int ix = x + (mv_col >> sh) - (nx / 2 - 1), iy = y + (mv_row >> sh) - (ny / 2 - 1);
+    for (int i = 0; i < h + ny - 1; i++) {
+      const uint16_t* const row = base + static_cast<ptrdiff_t>(std::clamp(iy + i, 0, ph - 1)) * stride;
+      for (int j = 0; j < w; j++) {
+        int s = 0;
+        for (int k = 0; k < nx; k++) s += kx[k] * row[std::clamp(ix + j + k, 0, pw - 1)];
+        hs_[static_cast<size_t>(i) * w + j] = s;
+      }
+    }
+    for (int i = 0; i < h; i++)
+      for (int j = 0; j < w; j++) {
+        int v = 0;
+        for (int k = 0; k < ny; k++) v += ky[k] * hs_[static_cast<size_t>(i + k) * w + j];
+        out[i * w + j] = std::clamp((v + (1 << 13)) >> 14, 0, top);
+      }
+  }
+  const AV2_COMMON* cm_;
+  const Frame420& src_;
+  std::vector<int> hs_, pred_[2];
+};
+
+// Each inter leaf of the decision map (rd_pass.cpp's leaves()), its luma position and size clipped to the frame.
+template <typename F>
+void for_each_inter_block(const DecisionMap& dm, const Frame420& src, F f) {
+  for (int r = 0; r < dm.sb_rows; r++)
+    for (int c = 0; c < dm.sb_cols; c++) {
+      const SbDecision& sb = dm.sbs[static_cast<size_t>(r) * dm.sb_cols + c];
+      size_t pos = 0, leaf = 0;
+      std::function<void(int, int, int, int)> walk = [&](int x, int y, int w, int h) {
+        if (pos >= sb.tree.size()) return;
+        const Part p = sb.tree[pos++];
+        if (p == Part::None) {
+          if (leaf >= sb.blocks.size()) return;
+          const BlockDecision& b = sb.blocks[leaf++];
+          const int cw = std::min(w, src.width - x), ch = std::min(h, src.height - y);
+          if (b.inter && cw > 0 && ch > 0) f(b, x, y, cw, ch);
+        } else if (p == Part::Horz) {
+          walk(x, y, w, h / 2), walk(x, y + h / 2, w, h / 2);
+        } else if (p == Part::Vert) {
+          walk(x, y, w / 2, h), walk(x + w / 2, y, w / 2, h);
+        } else {
+          for (int i = 0; i < 4; i++) walk(x + (i & 1) * w / 2, y + (i >> 1) * h / 2, w / 2, h / 2);
+        }
+      };
+      walk(c * dm.sb_size, r * dm.sb_size, dm.sb_size, dm.sb_size);
+    }
+}
+
+InterpFilter frame_filter(const AV2_COMMON* cm, const Frame420& src, const DecisionMap& dm) {
+  constexpr InterpFilter kFilters[3] = {EIGHTTAP_REGULAR, EIGHTTAP_SMOOTH, MULTITAP_SHARP};
+  if (cm->ref_frames_info.num_total_refs < 1) return EIGHTTAP_REGULAR;
+  BlockPredictor bp(cm, src, dm.sb_size);
+  double sse[3] = {};
+  for_each_inter_block(dm, src, [&](const BlockDecision& b, int x, int y, int w, int h) {
+    const bool two = b.ref2 != BlockDecision::kSingleRef;
+    if (!((b.mv_row | b.mv_col) & 7) && !(two && ((b.mv2_row | b.mv2_col) & 7))) return;
+    for (int f = 0; f < 3; f++) sse[f] += bp.sse(0, kFilters[f], b, x, y, w, h);
+  });
+  const int best = static_cast<int>(std::min_element(sse, sse + 3) - sse);
+  return kFilters[best];
+}
+
+}  // namespace
+
 std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, const RowGate* gate) {
   celv2::StageScope prof(celv2::Stage::Coder);
   auto t = std::chrono::steady_clock::now();
@@ -1714,6 +2006,10 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
     celv2::StageScope gm(celv2::Stage::GlobalMotion);
     set_global_motion(cm, src, st_->gm_ref_dist);
   }
+  // The frame's walk reads the whole decision map, which the RD pass may still be filling: all its rows first.
+  if (!key && gate && cfg_.interp_filter == 2)
+    for (int r = 0; r < dm.sb_rows; r++) gate->wait_row(r);
+  if (!key && cfg_.interp_filter == 2) cm->features.interp_filter = frame_filter(cm, src, dm);
   lap(celv2::Wall::Gm);
 
   // Tiles are independent (own contexts, CDFs and above-context range); within a tile the
@@ -1748,6 +2044,15 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
     if (rows.size() == before) break;
   }
   trial_lambda_ = sse_per_bit(cm->quant_params.base_qindex);
+#ifdef CELV2_MVS_GATE
+  std::unique_ptr<celv2::mvs::Out> mvs;
+  if (celv2::mvs::writing() && !key && cm->ref_frames_info.num_total_refs > 0) {
+    mvs = std::make_unique<celv2::mvs::Out>();
+    mvs->key = mvs_key_, mvs->cols = (cm->width + 7) / 8, mvs->rows = (cm->height + 7) / 8;
+    mvs->nref = std::min(cm->ref_frames_info.num_total_refs, INTER_REFS_PER_FRAME);
+    mvs->nmv = std::min(cm->features.max_drl_bits + 1, celv2::mvs::kMaxMvs);
+  }
+#endif
   auto code_row = [&](int k) {
     const Row& row = rows[k];
     Wavefront& wf = *out[row.t].wf;
@@ -1762,6 +2067,9 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
       if (row.r == 0) *w->ctx = *st_->xd(row.t)->tile_ctx;  // later rows: TileCoder::code_row()
       SymbolLog& log = out[row.t].logs[row.r] = SymbolLog(w->ctx, update);
       BlockWriter bw(*st_, w->xd, &log);
+#ifdef CELV2_MVS_GATE
+      bw.set_mv_stacks(mvs.get());
+#endif
       TileCoder(*this, *st_, w->xd, w->mc_buf, src, dm, gate).code_row(bw, row.mi_row, row.r, wf);
     } catch (...) {
       wf.fail();  // rows waiting on this one stop
@@ -1774,25 +2082,35 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
     celv2::parallel(static_cast<int>(rows.size()), code_row);
   }
   lap(celv2::Wall::Rows);
+#ifdef CELV2_MVS_GATE
+  if (mvs) celv2::mvs::write(*mvs);
+#endif
   // The in-loop filters before the range coding: the restoration flags the tiles defer come from them.
   st_->end_frame(src, sse_per_bit(cm->quant_params.base_qindex));
   lap(celv2::Wall::Filters);
   celv2::parallel(n, [&](int t) {
-    const TileInfo& ti = st_->xd(t)->tile;
-    const size_t pels = static_cast<size_t>(ti.mi_row_end - ti.mi_row_start) *
-                        (ti.mi_col_end - ti.mi_col_start) * MI_SIZE * MI_SIZE;
-    out[t].buf.resize(pels * 4 + 4096);
+    // The range coder's own buffer is copied out at the end (avm_stop_encode() copies into a buffer of no checked
+    // size, which a fixed bound could not keep: qindex 1 on noise).
     avm_writer w{};
-    avm_start_encode(&w, out[t].buf.data());
+    avm_start_encode(&w, nullptr);
     w.allow_update_cdf = update;
     int base_qindex = cm->quant_params.base_qindex;
     // read_cdef() of the 64x64 unit at the block (mi_row, mi_col): its index into the frame's set
     // (CodecState::cdef() wrote it into the unit's first MB_MODE_INFO), on its final neighbours'
     // context, which the decoder also has by then (left and above units are read before it).
     MACROBLOCKD* const xd = st_->xd(t);
-    auto cdef_index = [&](avm_writer* w, int mi_row, int mi_col) {
+    bool sent[CDEF_IN_SB] = {};  // --cdef-skip 2: read_cdef()'s cdef_transmitted, on the frame bit chosen
+    auto cdef_index = [&](avm_writer* w, int mi_row, int mi_col, int adaptive) {
       const CdefInfo& ci = cm->cdef_info;
-      if (!ci.cdef_frame_enable || ci.nb_cdef_strengths == 1) return;
+      if (!ci.cdef_frame_enable) return;
+      if (adaptive) {  // every block logged: the unit's first (frame bit 1) or its first with a residual (0) reads
+        const int sb_mask = cm->mib_size - 1;
+        if (!(mi_row & sb_mask) && !(mi_col & sb_mask)) std::fill(std::begin(sent), std::end(sent), false);
+        const int i = av2_get_cdef_transmitted_index(mi_row, mi_col);
+        if (sent[i] || (adaptive == 2 && !ci.cdef_on_skip_txfm_frame_enable)) return;
+        sent[i] = true;
+      }
+      if (ci.nb_cdef_strengths == 1) return;
       xd->mi_row = mi_row, xd->mi_col = mi_col;
       const int v = cm->mi_params.mi_grid_base[fetch_cdef_mi_grid_index(cm, xd)]->cdef_strength;
       if (v < 0) throw std::logic_error("a CDEF index logged for an unfiltered unit");
@@ -1815,11 +2133,20 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
       for (const SymbolLog& log : out[t].logs)
         log.replay(&w, xd->tile_ctx, &base_qindex, st_->lr_flags().data(), cdef_index, ccso_flag, lr_uv);
     } catch (...) {
-      avm_stop_encode(&w);
+      avm_od_ec_enc_clear(&w.ec);
       throw;
     }
-    avm_stop_encode(&w);
-    out[t].size = w.pos;
+    try {
+      uint32_t bytes = 0;
+      const unsigned char* const data = avm_od_ec_enc_done(&w.ec, &bytes);
+      if (!data) throw std::runtime_error("the range coder ran out of memory");
+      out[t].buf.assign(data, data + bytes);
+    } catch (...) {
+      avm_od_ec_enc_clear(&w.ec);
+      throw;
+    }
+    avm_od_ec_enc_clear(&w.ec);
+    out[t].size = out[t].buf.size();
   });
   st_->save_contexts();
   lap(celv2::Wall::Entropy);
@@ -1850,62 +2177,125 @@ std::vector<uint8_t> Encoder::code(const Frame420& src, const DecisionMap& dm, c
   return tu;
 }
 
+class TileCoder::Snapshot {
+ public:
+  Snapshot(TileCoder& tc, int mi_row, int mi_col, int n, PARTITION_TREE* ptree)
+      : tc_(tc), mi_row_(mi_row), mi_col_(mi_col), ptree_(ptree), xd_(std::make_unique<MACROBLOCKD>(*tc.xd_)),
+        fc_(std::make_unique<FRAME_CONTEXT>(*tc.xd_->tile_ctx)), tree_(*ptree), log_size_(tc.bw_->log()->size()),
+        counting_(tc.bw_->log()->counting()) {
+    MACROBLOCKD* const xd = tc.xd_;
+    const CommonModeInfoParams& mp = tc.cm_->mi_params;
+    rows_ = std::min(n, mp.mi_rows - mi_row), cols_ = std::min(n, mp.mi_cols - mi_col);
+    for (int p = 0; p < av2_num_planes(tc.cm_); p++) {
+      const int ss = xd->plane[p].subsampling_x;
+      ent_[p].assign(xd->above_entropy_context[p] + (mi_col >> ss), xd->above_entropy_context[p] + ((mi_col + n) >> ss));
+      par_[p].assign(xd->above_partition_context[p] + mi_col, xd->above_partition_context[p] + mi_col + n);
+    }
+    grid_.resize(static_cast<size_t>(rows_) * cols_), subgrid_.resize(grid_.size());
+    mis_.resize(grid_.size()), subs_.resize(grid_.size());
+    for (int r = 0; r < rows_; r++)
+      for (int c = 0; c < cols_; c++) {
+        const int g = get_mi_grid_idx(&mp, mi_row + r, mi_col + c), a = get_alloc_mi_idx(&mp, mi_row + r, mi_col + c);
+        const size_t k = static_cast<size_t>(r) * cols_ + c;
+        grid_[k] = mp.mi_grid_base[g], subgrid_[k] = mp.submi_grid_base[g];
+        mis_[k] = mp.mi_alloc[a], subs_[k] = mp.mi_alloc_sub[a];
+      }
+  }
+  void restore() {
+    MACROBLOCKD* const xd = tc_.xd_;
+    const CommonModeInfoParams& mp = tc_.cm_->mi_params;
+    for (int i = 0; i < 4; i++) {
+      av2_free_ptree_recursive(ptree_->sub_tree[i]);
+      ptree_->sub_tree[i] = nullptr;
+    }
+    *ptree_ = tree_;
+    *xd = *xd_;
+    *xd->tile_ctx = *fc_;
+    SymbolLog* const log = tc_.bw_->log();
+    log->truncate(log_size_);
+    log->set_counting(counting_);
+    for (int p = 0; p < av2_num_planes(tc_.cm_); p++) {
+      std::copy(ent_[p].begin(), ent_[p].end(), xd->above_entropy_context[p] + (mi_col_ >> xd->plane[p].subsampling_x));
+      std::copy(par_[p].begin(), par_[p].end(), xd->above_partition_context[p] + mi_col_);
+    }
+    for (int r = 0; r < rows_; r++)
+      for (int c = 0; c < cols_; c++) {
+        const int g = get_mi_grid_idx(&mp, mi_row_ + r, mi_col_ + c), a = get_alloc_mi_idx(&mp, mi_row_ + r, mi_col_ + c);
+        const size_t k = static_cast<size_t>(r) * cols_ + c;
+        mp.mi_grid_base[g] = grid_[k], mp.submi_grid_base[g] = subgrid_[k];
+        mp.mi_alloc[a] = mis_[k], mp.mi_alloc_sub[a] = subs_[k];
+      }
+  }
+
+ private:
+  TileCoder& tc_;
+  const int mi_row_, mi_col_;
+  int rows_ = 0, cols_ = 0;
+  PARTITION_TREE* const ptree_;
+  // What a coded block reads before it writes it.
+  const std::unique_ptr<MACROBLOCKD> xd_;
+  const std::unique_ptr<FRAME_CONTEXT> fc_;
+  const PARTITION_TREE tree_;
+  const size_t log_size_;
+  const std::pair<bool, double> counting_;
+  std::vector<ENTROPY_CONTEXT> ent_[MAX_MB_PLANE];
+  std::vector<PARTITION_CONTEXT> par_[MAX_MB_PLANE];
+  std::vector<MB_MODE_INFO*> grid_;
+  std::vector<SUBMB_INFO*> subgrid_;
+  std::vector<MB_MODE_INFO> mis_;
+  std::vector<SUBMB_INFO> subs_;
+};
+
+double TileCoder::trial_lambda() const {
+  static const double kScale = std::getenv("X_TL") ? std::atof(std::getenv("X_TL")) : 1.4;  // 1.4 the default since fa5d763; X_TL=1 the earlier bytes
+  const double base = av2_ac_quant_QTX(cm_->quant_params.base_qindex, 0, 0, AVM_BITS_8), ac = av2_ac_quant_QTX(q_, 0, 0, AVM_BITS_8);
+  return kScale * enc_.trial_lambda_ * (ac / base) * (ac / base);
+}
+
 // CELV2_WIDE W3: each alternative of the 64x64 at (mi_row, mi_col) coded for real, its CDF bits and
 // squared error (luma and chroma) compared, everything put back, and the best left in pick_ / nodes_.
+// --alt p (DecisionMap::alt): the first tree is coded first with the MV-stack recorder on, and the pass's priced run
+// over those stacks adds its tree to the alternatives (docs/superpowers/specs/2026-11-16-priced-tree-in-coder-design.md).
 void TileCoder::trial_64(int mi_row, int mi_col, PARTITION_TREE* ptree) {
   const int dc = mi_col >> 4, dr = mi_row >> 4, quarter = (dr & 1) * 2 + (dc & 1);
   const SbDecision& d = dm_.sbs[static_cast<size_t>(dr) * dm_.sb_cols + dc];
-  if (d.alts.empty()) return;
+  struct FreeKeep {  // R2: p's table goes once this superblock's options are coded (this thread alone codes it)
+    const SbDecision& d;
+    ~FreeKeep() { const_cast<SbDecision&>(d).keep.reset(); }
+  } free_keep{d};
   AV2_COMMON* const cm = cm_;
-  MACROBLOCKD* const xd = xd_;
   const CommonModeInfoParams& mp = cm->mi_params;
   const int rows = std::min(16, mp.mi_rows - mi_row), cols = std::min(16, mp.mi_cols - mi_col);
+  // shortcut: a 64x64 past the frame's edge takes no priced tree (row 5's rule).
+  const bool priced = dm_.alt && !frame_is_intra_only(cm) && rows == 16 && cols == 16 && !(d.t3_skip & SbDecision::kT3P);
+#ifdef CELV2_MVS_GATE
+  // X_MVP3=1 (the design's sweep, step 2 twice): where the priced tree is the best so far, its own stacks give a third.
+  static const bool x_mvp3 = std::getenv("X_MVP3") && *std::getenv("X_MVP3") == '1';
+  const bool third = priced && x_mvp3;
+#else
+  constexpr bool third = false;
+#endif
+  int p_k = -1;  // the priced tree's option (k), once added
+  if (d.alts.empty() && !priced) return;
+  // W1b (exact speedups): p's run for option 0's stacks as a task beside the other options' trial encodes (it reads
+  // only the superblock's decision, which they do not write), joined before p's option would be coded, so the options
+  // keep their order. CELV2_P_SPLIT=2: run inline at the join; 0 (or the counts on): inline as before.
+  const int split = celv2::rd_stats() ? 0 : p_split();
+  const QuantLocals carry;
+  celv2::mvs::Grid p_grid;
+  std::vector<int16_t> p_recs;  // option 0's stack records: p_grid points into them until the join
+  SbDecision::Alt p_alt;
+  bool p_ok = false, p_pending = false;
+  auto p_run = [&] {
+    const QuantLocalsScope locals(carry);
+    p_ok = rd_pass_alt(*dm_.alt, mi_col * MI_SIZE, mi_row * MI_SIZE, d, p_grid, p_alt);
+  };
+  celv2::ThreadPool::Task p_task;
+  celv2::StageScope prof(celv2::Stage::Trial64);
+  if (celv2::rd_stats()) celv2::count(celv2::Count::T64Sbs);
   const int planes = av2_num_planes(cm);
   SymbolLog* const log = bw_->log();
-  // What a coded block reads before it writes it.
-  auto saved_xd = std::make_unique<MACROBLOCKD>(*xd);
-  auto saved_fc = std::make_unique<FRAME_CONTEXT>(*xd->tile_ctx);
-  const PARTITION_TREE saved_tree = *ptree;
-  const size_t log_size = log->size();
-  std::vector<ENTROPY_CONTEXT> ent[MAX_MB_PLANE];
-  std::vector<PARTITION_CONTEXT> par[MAX_MB_PLANE];
-  for (int p = 0; p < planes; p++) {
-    const int ss = xd->plane[p].subsampling_x;
-    ent[p].assign(xd->above_entropy_context[p] + (mi_col >> ss), xd->above_entropy_context[p] + ((mi_col + 16) >> ss));
-    par[p].assign(xd->above_partition_context[p] + mi_col, xd->above_partition_context[p] + mi_col + 16);
-  }
-  std::vector<MB_MODE_INFO*> grid(static_cast<size_t>(rows) * cols);
-  std::vector<SUBMB_INFO*> subgrid(grid.size());
-  std::vector<MB_MODE_INFO> mis(grid.size());
-  std::vector<SUBMB_INFO> subs(grid.size());
-  for (int r = 0; r < rows; r++)
-    for (int c = 0; c < cols; c++) {
-      const int g = get_mi_grid_idx(&mp, mi_row + r, mi_col + c), a = get_alloc_mi_idx(&mp, mi_row + r, mi_col + c);
-      const size_t k = static_cast<size_t>(r) * cols + c;
-      grid[k] = mp.mi_grid_base[g], subgrid[k] = mp.submi_grid_base[g];
-      mis[k] = mp.mi_alloc[a], subs[k] = mp.mi_alloc_sub[a];
-    }
-  auto restore = [&] {
-    for (int i = 0; i < 4; i++) {
-      av2_free_ptree_recursive(ptree->sub_tree[i]);
-      ptree->sub_tree[i] = nullptr;
-    }
-    *ptree = saved_tree;
-    *xd = *saved_xd;
-    *xd->tile_ctx = *saved_fc;
-    log->truncate(log_size);
-    for (int p = 0; p < planes; p++) {
-      std::copy(ent[p].begin(), ent[p].end(), xd->above_entropy_context[p] + (mi_col >> xd->plane[p].subsampling_x));
-      std::copy(par[p].begin(), par[p].end(), xd->above_partition_context[p] + mi_col);
-    }
-    for (int r = 0; r < rows; r++)
-      for (int c = 0; c < cols; c++) {
-        const int g = get_mi_grid_idx(&mp, mi_row + r, mi_col + c), a = get_alloc_mi_idx(&mp, mi_row + r, mi_col + c);
-        const size_t k = static_cast<size_t>(r) * cols + c;
-        mp.mi_grid_base[g] = grid[k], mp.submi_grid_base[g] = subgrid[k];
-        mp.mi_alloc[a] = mis[k], mp.mi_alloc_sub[a] = subs[k];
-      }
-  };
+  Snapshot snap(*this, mi_row, mi_col, 16, ptree);
   auto use = [&](int k) {
     pick_[quarter] = k;
     composed_ = compose_sb(dm_, sb_col_ >> cm->mib_size_log2, sb_row_ >> cm->mib_size_log2, pick_);
@@ -1914,14 +2304,26 @@ void TileCoder::trial_64(int mi_row, int mi_col, PARTITION_TREE* ptree) {
     int leaf = 0;
     parse_tree(pos, leaf, sb_row_, sb_col_, cm->mib_size, cm->mib_size);
   };
-  static const double kScale = std::getenv("X_TL") ? std::atof(std::getenv("X_TL")) : 1;
   static const double kChroma = std::getenv("X_TC") ? std::atof(std::getenv("X_TC")) : 1;
-  const double base = av2_ac_quant_QTX(cm->quant_params.base_qindex, 0, 0, AVM_BITS_8), ac = av2_ac_quant_QTX(q_, 0, 0, AVM_BITS_8);
-  const double lambda = kScale * enc_.trial_lambda_ * (ac / base) * (ac / base);
+  const double lambda = trial_lambda();
   double least = 1e300;
   int best = 0;
   trying_ = true;
-  for (int k = 0; k <= static_cast<int>(d.alts.size()); k++) {
+#ifdef CELV2_MVS_GATE
+  celv2::mvs::Out* const rec = bw_->mv_stacks();  // X_MVS_OUT: the blocks as finally coded, not the trials'
+  bw_->set_mv_stacks(nullptr);
+#endif
+  for (int k = 0;; k++) {
+    if (p_pending && k > static_cast<int>(d.alts.size())) {
+      if (split == 1) celv2::ThreadPool::get().join(p_task);
+      else p_run();
+      p_pending = false;
+      if (p_ok) {
+        const_cast<SbDecision&>(d).alts.push_back(std::move(p_alt));
+        p_k = static_cast<int>(d.alts.size());
+      }
+    }
+    if (k > static_cast<int>(d.alts.size())) break;
     if (k) {
       const SbDecision::Alt& a = d.alts[k - 1];
       if (a.tree == d.tree && a.blocks.size() == d.blocks.size() &&
@@ -1932,38 +2334,174 @@ void TileCoder::trial_64(int mi_row, int mi_col, PARTITION_TREE* ptree) {
         continue;
     }
     use(k);
+    if (celv2::rd_stats()) celv2::count(celv2::Count::T64Options);
+    // --alt p: the first tree's MV stacks while it is coded (BlockWriter::write_stacks()); X_MVP3 (gate): the priced
+    // tree's too, for a third tree where it is the best so far.
+    celv2::mvs::Out stacks;
+    const bool rec_p = (k == 0 && priced) || (third && k == p_k);
+    if (rec_p) {
+      stacks.cols = (cm->width + 7) / 8, stacks.rows = (cm->height + 7) / 8;
+      stacks.nref = std::min(cm->ref_frames_info.num_total_refs, INTER_REFS_PER_FRAME);
+      stacks.nmv = std::min(cm->features.max_drl_bits + 1, celv2::mvs::kMaxMvs);
+      bw_->set_mv_stacks(&stacks);
+    }
     log->count(true);
     code_partition(mi_row, mi_col, BLOCK_64X64, ptree);
     const double bits = log->bits();
     log->count(false);
+    bw_->set_mv_stacks(nullptr);
     double sse = 0;
     for (int p = 0; p < planes; p++) sse += (p ? kChroma : 1) * block_sse(p, mi_row, mi_col);
     const double j = sse + lambda * bits;
     if (j < least) least = j, best = k;
-    restore();
+#ifdef CELV2_MVS_GATE
+    // X_ALT_LOG=<file> (gate build): each option trial_64() codes: display hint, luma x y, option (0 the first tree), its
+    // kind, squared error, bits, J.
+    static FILE* const alt_log = std::getenv("X_ALT_LOG") ? std::fopen(std::getenv("X_ALT_LOG"), "w") : nullptr;
+    static std::mutex alt_log_mu;
+    if (alt_log) {
+      const std::lock_guard<std::mutex> lock(alt_log_mu);
+      std::fprintf(alt_log, "%d %d %d %d %c %.0f %.1f %.0f\n", static_cast<int>(cm->current_frame.display_order_hint), mi_col * MI_SIZE,
+                   mi_row * MI_SIZE, k, k ? (d.alts[k - 1].kind ? d.alts[k - 1].kind : '3') : '-', sse, bits, j);
+      std::fflush(alt_log);
+    }
+#endif
+    snap.restore();
+    if ((k == 0 && priced) || (rec_p && k > 0 && best == k)) {  // the pass's priced run for this 64x64, its tree one more
+      celv2::mvs::Grid stack_grid;                               // alternative where it differs
+      if (k == 0 && split) {
+        p_recs = std::move(stacks.recs);  // stacks ends with this option; the grid's cells point into its records
+        celv2::mvs::fill(p_grid, mi_col * MI_SIZE / 8, mi_row * MI_SIZE / 8, 8, 8, stacks.nref, stacks.nmv, p_recs);
+        p_pending = true;
+        if (split == 1) celv2::ThreadPool::get().spawn(p_task, p_run);
+        continue;
+      }
+      celv2::mvs::fill(stack_grid, mi_col * MI_SIZE / 8, mi_row * MI_SIZE / 8, 8, 8, stacks.nref, stacks.nmv, stacks.recs);
+      SbDecision::Alt a;
+      // The superblock's own alternatives: this tile row thread alone codes it, and the pass is done with it.
+      if (rd_pass_alt(*dm_.alt, mi_col * MI_SIZE, mi_row * MI_SIZE, d, stack_grid, a)) {
+        const_cast<SbDecision&>(d).alts.push_back(std::move(a));
+        if (k == 0) p_k = static_cast<int>(d.alts.size());
+      }
+    }
   }
   trying_ = false;
+#ifdef CELV2_MVS_GATE
+  bw_->set_mv_stacks(rec);
+#endif
+  if (best && celv2::rd_stats()) {
+    celv2::count(celv2::Count::Trial64Taken);
+    const char kind = d.alts[best - 1].kind;
+    if (kind) celv2::count(static_cast<celv2::Count>(static_cast<int>(celv2::Count::AltTaken) + (std::strchr(celv2::kAltKinds, kind) - celv2::kAltKinds)));
+  }
   use(best);
 }
 
-// Squared error of the 64x64's reconstruction in plane p against the source, inside the padded frame.
-double TileCoder::block_sse(int p, int mi_row, int mi_col) const {
+bool TileCoder::trial_128(int mi_row, int mi_col, PARTITION_TREE* ptree) {
+  const double margin = enc_.cfg_.block128;
+  AV2_COMMON* const cm = cm_;
+  const CommonModeInfoParams& mp = cm->mi_params;
+  if (margin <= 0 || mi_row + 32 > mp.mi_rows || mi_col + 32 > mp.mi_cols) return false;
+  // The offer (the spec's "where it is offered"): the 13 modes over the four 64x64s from source edges (the pass's
+  // estimate, SbDecision::i64_j) with the mode's bits once, against the quarters' J; the best mode, the second within 1.1.
+  const int dc = mi_col >> 4, dr = mi_row >> 4;
+  const SbDecision* q[4];
+  int64_t split = 0;
+  for (int i = 0; i < 4; i++) {
+    q[i] = &dm_.sbs[static_cast<size_t>(dr + (i >> 1)) * dm_.sb_cols + dc + (i & 1)];
+    if (q[i]->i64_j.size() != static_cast<size_t>(kIntraModes)) return false;
+    split += q[i]->j;
+  }
+  if (celv2::rd_stats()) celv2::count(celv2::Count::B128Sbs);
+  std::pair<double, int> est[kIntraModes];
+  for (int m = 0; m < kIntraModes; m++) {
+    double e = static_cast<double>(q[0]->lam) * 512 * celv2::mode_bits(m);
+    for (int i = 0; i < 4; i++) e += static_cast<double>(q[i]->i64_j[m]);
+    est[m] = {e, m};
+  }
+  std::sort(est, est + kIntraModes);
+  if (est[0].first > margin * static_cast<double>(split)) return false;
+  const int offered = est[1].first <= 1.1 * est[0].first ? 2 : 1;
+  if (celv2::rd_stats()) celv2::count(celv2::Count::B128Offered);
+  const int planes = av2_num_planes(cm);
+  SymbolLog* const log = bw_->log();
+  Snapshot snap(*this, mi_row, mi_col, 32, ptree);
+  const double lambda = trial_lambda();
+  auto sse = [&] {
+    double e = 0;
+    for (int p = 0; p < planes; p++) e += block_sse(p, mi_row, mi_col, 128, 128);
+    return e;
+  };
+  auto use_128 = [&](int mode) {
+    composed_ = SbDecision{};
+    composed_.tree = {Part::None};
+    BlockDecision b;
+    b.w4 = b.h4 = 32, b.intra = static_cast<IntraMode>(mode);
+    composed_.blocks = {b};
+    nodes_.clear();
+    size_t pos = 0;
+    int leaf = 0;
+    parse_tree(pos, leaf, sb_row_, sb_col_, cm->mib_size, cm->mib_size);
+  };
+#ifdef CELV2_MVS_GATE
+  celv2::mvs::Out* const rec = bw_->mv_stacks();  // X_MVS_OUT: not the 128 trials'
+  bw_->set_mv_stacks(nullptr);
+#endif
+  // Step 2: the 128 block in each offered mode, put back.
+  double j128 = 1e300;
+  int mode = -1;
+  for (int k = 0; k < offered; k++) {
+    use_128(est[k].second);
+    log->count(true);
+    code_partition(mi_row, mi_col, cm->sb_size, ptree);
+    const double j = sse() + lambda * log->bits();
+    snap.restore();
+    if (j < j128) j128 = j, mode = est[k].second;
+  }
+#ifdef CELV2_MVS_GATE
+  bw_->set_mv_stacks(rec);
+#endif
+  // X_B128_LOSE=1 (the restore's check): every trial is coded and put back, then loses; the bytes must be --block128 0's.
+  static const bool lose = std::getenv("X_B128_LOSE") && *std::getenv("X_B128_LOSE") == '1';
+  if (lose) j128 = 1e300;
+  // Step 3: the superblock as today (the quarters' own trial_64()), kept unless it loses.
+  composed_ = compose_sb(dm_, mi_col >> cm->mib_size_log2, mi_row >> cm->mib_size_log2);
+  nodes_.clear();
+  size_t pos = 0;
+  int leaf = 0;
+  parse_tree(pos, leaf, sb_row_, sb_col_, cm->mib_size, cm->mib_size);
+  std::fill(pick_, pick_ + 4, 0);
+  log->count(true);
+  code_partition(mi_row, mi_col, cm->sb_size, ptree);
+  const double jsplit = sse() + lambda * log->bits();
+  log->count(false);
+  if (jsplit <= j128) return true;
+  // Step 4: the 128 block, coded for real by the caller.
+  snap.restore();
+  use_128(mode);
+  if (celv2::rd_stats()) celv2::count(celv2::Count::B128Taken);
+  return false;
+}
+
+// Squared error of the w x h block's reconstruction in plane p against the source, inside the padded frame.
+double TileCoder::block_sse(int p, int mi_row, int mi_col, int w, int h) const {
   const YV12_BUFFER_CONFIG& fb = cm_->cur_frame->buf;
   const uint16_t* const base = p == 0 ? fb.y_buffer : p == 1 ? fb.u_buffer : fb.v_buffer;
   const int stride = p ? fb.uv_stride : fb.y_stride, ss = p ? src_->stride_uv() : src_->stride_y(), sh = p ? 1 : 0;
   const int x0 = mi_col * MI_SIZE >> sh, y0 = mi_row * MI_SIZE >> sh;
-  const int x1 = std::min(x0 + (64 >> sh), cm_->width >> sh), y1 = std::min(y0 + (64 >> sh), cm_->height >> sh);
-  double total = 0;
+  const int x1 = std::min(x0 + (w >> sh), cm_->width >> sh), y1 = std::min(y0 + (h >> sh), cm_->height >> sh);
+  // In integers: the same value as a double sum in any order (every e * e and partial sum is an integer under 2^53).
+  int64_t total = 0;
   auto add = [&](const auto& sp) {
     for (int y = y0; y < y1; y++)
       for (int x = x0; x < x1; x++) {
         const int e = sp[static_cast<size_t>(y) * ss + x] - base[static_cast<size_t>(y) * stride + x];
-        total += static_cast<double>(e) * e;
+        total += e * e;
       }
   };
   if (src_->bit_depth > 8) add(p == 0 ? src_->hy : p == 1 ? src_->hu : src_->hv);
   else add(p == 0 ? src_->y : p == 1 ? src_->u : src_->v);
-  return total;
+  return static_cast<double>(total);
 }
 
 // decodeframe.c decode_partition(), shared luma/chroma tree (SDP is off).
@@ -2102,8 +2640,355 @@ static void copy_frame_mvs(AV2_COMMON* cm, MACROBLOCKD* xd, int x_mis, int y_mis
       row[w].ref_frame[0] = row[w].ref_frame[1] = NONE_FRAME;
 }
 
+// --skip-txfm: an inter frame's inter block is coded with its residual, and coded again with none (skip_txfm 1), everything
+// that changed put back first, where the residual's levels were all zero or its J (squared error of the three planes
+// plus trial_64()'s lambda times the bits) is not less than the J with none: the prediction's error and the bits up to
+// it, skip_txfm 1's instead of 0's (the mode info does not depend on the flag; a superblock-size block's delta qindex,
+// which skip_txfm 1 drops, is not counted).
+namespace {
+// X_C1B_LOG's file (null: the observer is off), its lock, and the observer's own seconds (all threads).
+std::FILE* c1b_file() {
+  static std::FILE* const f = std::getenv("X_C1B_LOG") ? std::fopen(std::getenv("X_C1B_LOG"), "w") : nullptr;
+  return f;
+}
+std::mutex c1b_mu;
+std::atomic<long long> c1b_ns{0};
+struct C1bClose {  // the observer's time, last
+  ~C1bClose() {
+    if (std::FILE* f = c1b_file()) std::fprintf(f, "# c1b_seconds %.3f\n", c1b_ns.load() * 1e-9), std::fclose(f);
+  }
+} c1b_close;
+// The unit's cell: X_C1B (test switch; spec 2026-11-28: 1 cell A, and P without --opfl, 2 cell B, 3 cell C, 9 "force")
+// where set, else the CLI's (--near-opfl: 3); 0 off. c1b_seen: some block was coded with it on (the stderr lines).
+std::atomic<bool> c1b_seen{false};
+int c1b_unit(int cli) {
+  static const int u = [] {
+    const char* s = std::getenv("X_C1B");
+    return !s || !*s ? 0 : std::string(s) == "force" ? 9 : std::atoi(s);
+  }();
+  return u ? u : cli;
+}
+// X_C1B's counts over the final codings, printed to stderr at exit: inter area (pixels), area taken from skip mode /
+// singles / NEW compound blocks, NEW compound blocks with use_optflow 1 / 0, use_optflow symbols' bits, taken blocks'
+// bits (milli-bits).
+std::atomic<long long> c1b_count[8];
+// Thread seconds (summed over threads, ns) of X_C1B's work: the candidates' scoring (c1b_eval()), cell B's other form
+// coded, the offer coded, the decided block coded again after a coding that lost; and blocks the limit below skipped.
+std::atomic<long long> c1b_ns_eval{0}, c1b_ns_form{0}, c1b_ns_offer{0}, c1b_ns_back{0}, c1b_unscored{0};
+struct C1bPrint {
+  ~C1bPrint() {
+    if (!c1b_seen.load()) return;
+    // The counts and seconds print only under CELV2_GOP_LOG (like the cdef-skip line); the limit line is a warning.
+    if (const char* e = std::getenv("CELV2_GOP_LOG"); e && *e && *e != '0') {
+      std::fprintf(stderr, "c1b: inter_area %lld taken_skip %lld taken_single %lld taken_comp %lld opfl_on %lld opfl_off %lld opfl_bits %.0f offer_bits %.0f\n",
+                   c1b_count[0].load(), c1b_count[1].load(), c1b_count[2].load(), c1b_count[3].load(), c1b_count[4].load(),
+                   c1b_count[5].load(), c1b_count[6].load() * 1e-3, c1b_count[7].load() * 1e-3);
+      std::fprintf(stderr, "c1b: thread seconds eval %.1f form %.1f offer %.1f back %.1f\n", c1b_ns_eval.load() * 1e-9,
+                   c1b_ns_form.load() * 1e-9, c1b_ns_offer.load() * 1e-9, c1b_ns_back.load() * 1e-9);
+    }
+    if (c1b_unscored.load())
+      std::fprintf(stderr, "c1b: limit: %lld inter blocks coded outside the --skip-txfm trial (--skip-txfm 0): no offer, no cell B\n",
+                   c1b_unscored.load());
+  }
+} c1b_print;
+}  // namespace
+
+TileCoder::C1bOut::~C1bOut() {
+  if (s.empty() || !c1b_file()) return;
+  const std::lock_guard<std::mutex> lock(c1b_mu);
+  std::fwrite(s.data(), 1, s.size(), c1b_file());
+  std::fflush(c1b_file());
+}
+
+void TileCoder::c1b_eval(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize, PARTITION_TREE* parent,
+                         const BlockDecision& d, C1bEval& ev) {
+  const auto t0 = std::chrono::steady_clock::now();
+  AV2_COMMON* const cm = cm_;
+  MACROBLOCKD* const xd = xd_;
+  ev.npairs = ev.n = 0;
+  if (cm->current_frame.reference_mode != REFERENCE_MODE_SELECT) return;
+  if (!c1b_unit(enc_.cfg_.c1b) && !c1b_cm_) {  // the frame stays as it is while its rows are coded
+    c1b_cm_ = std::make_unique<AV2_COMMON>(*cm);
+    c1b_cm_->seq_params.enable_opfl_refine = AVM_OPFL_REFINE_SWITCHABLE;
+    c1b_cm_->features.opfl_refine_type = REFINE_SWITCHABLE;
+  }
+  const AV2_COMMON* const ocm = c1b_unit(enc_.cfg_.c1b) ? cm : c1b_cm_.get();  // X_C1B: the frame's own optical-flow switch
+  // code_block_once()'s set-up before the mode info.
+  const int bw = mi_size_wide[bsize], bh = mi_size_high[bsize];
+  set_offsets(cm, xd, bsize, mi_row, mi_col, bw, bh, AVMMIN(bw, cm->mi_params.mi_cols - mi_col),
+              AVMMIN(bh, cm->mi_params.mi_rows - mi_row), parent, 0);
+  MB_MODE_INFO* const mbmi = xd->mi[0];
+  mbmi->partition = partition;
+  mbmi->region_type = parent->region_type;
+  mbmi->tree_type = xd->tree_type;
+  mbmi->sb_root_partition_info = parent->sb_root_partition_info;
+  mbmi->local_rest_type = 1;
+  mbmi->local_ccso_blk_flag = 1;
+  mbmi->local_gdf_mode = 1;
+  if (xd->tree_type == SHARED_PART) mbmi->sb_type[PLANE_TYPE_UV] = mbmi->sb_type[PLANE_TYPE_Y];
+  // The pairs: the skip-mode pair, then each codable pair holding the decision's reference.
+  const int n_refs = cm->ref_frames_info.num_total_refs, own = std::min<int>(d.ref, n_refs - 1);
+  auto add = [&](int a, int b) {
+    const int r0 = std::min(a, b), r1 = std::max(a, b);
+    for (int i = 0; i < ev.npairs; i++)
+      if (ev.pairs[i].r0 == r0 && ev.pairs[i].r1 == r1) return;
+    if (bw_->c1b_codable(r0, r1) && ev.npairs < static_cast<int>(std::size(ev.pairs))) ev.pairs[ev.npairs].r0 = r0, ev.pairs[ev.npairs++].r1 = r1;
+  };
+  if (cm->current_frame.skip_mode_info.skip_mode_flag) {
+    MV_REFERENCE_FRAME rf[2];
+    set_skip_mode_ref_frame(cm, xd, rf);
+    add(rf[0], rf[1]);
+  }
+  for (int o = 0; o < n_refs; o++)
+    if (o != own) add(own, o);
+  ev.n = bw_->c1b_candidates(ocm, ev.pairs, ev.npairs, ev.cand, static_cast<int>(std::size(ev.cand)));
+  // Each candidate predicted as the decoder would (optical flow on), its squared error over the three planes.
+  // X_C1B_PLAIN=1 (the observer's check): predicted without the refinement, to show that it changes the prediction.
+  static const bool plain = !c1b_unit(enc_.cfg_.c1b) && std::getenv("X_C1B_PLAIN") && *std::getenv("X_C1B_PLAIN") == '1';
+  const AV2_COMMON* const pcm = plain ? cm : ocm;
+  const int num_planes = av2_num_planes(cm);
+  for (int k = 0; k < ev.n; k++) {
+    const BlockWriter::C1bCand& c = ev.cand[k];
+    mbmi->mode = c.opfl ? NEAR_NEARMV_OPTFLOW : NEAR_NEARMV;
+    mbmi->skip_mode = 0;
+    mbmi->ref_frame[0] = static_cast<MV_REFERENCE_FRAME>(ev.pairs[c.pair].r0);
+    mbmi->ref_frame[1] = static_cast<MV_REFERENCE_FRAME>(ev.pairs[c.pair].r1);
+    mbmi->ref_mv_idx[0] = static_cast<uint8_t>(c.drl);
+    mbmi->ref_mv_idx[1] = static_cast<uint8_t>(c.opfl ? 0 : c.drl1);
+    mbmi->mv[0].as_mv = c.mv[0], mbmi->mv[1].as_mv = c.mv[1];
+    mbmi->refinemv_flag = static_cast<uint8_t>(c.refine);
+    mbmi->comp_group_idx = 0;
+    mbmi->interinter_comp.type = COMPOUND_AVERAGE;
+    mbmi->cwp_idx = CWP_EQUAL;
+    mbmi->motion_mode = SIMPLE_TRANSLATION;
+    if (!av2_is_interp_needed(ocm, xd)) set_default_interp_filters(mbmi, ocm, xd, cm->features.interp_filter);
+    else mbmi->interp_fltr = cm->features.interp_filter;
+    for (int ref = 0; ref < 2; ++ref) {
+      const RefCntBuffer* ref_buf = get_ref_frame_buf(cm, mbmi->ref_frame[ref]);
+      const struct scale_factors* sf = get_ref_scale_factors_const(cm, mbmi->ref_frame[ref]);
+      xd->block_ref_scale_factors[ref] = sf;
+      av2_setup_pre_planes(xd, ref, &ref_buf->buf, xd->mi_row, xd->mi_col, sf, num_planes, &mbmi->chroma_ref_info);
+    }
+    if (mbmi->refinemv_flag)
+      fill_subblock_refine_mv(xd->refinemv_subinfo, xd->plane[0].width, xd->plane[0].height, mbmi->mv[0].as_mv, mbmi->mv[1].as_mv);
+    double sse = 0;
+    for (int plane = 0; plane < num_planes; ++plane) {
+      if (plane && !xd->is_chroma_ref) break;
+      av2_build_inter_predictors(pcm, xd, plane, mbmi, nullptr, 0, 1, xd->plane[plane].width, xd->plane[plane].height,
+                                 xd->mi_col * MI_SIZE, xd->mi_row * MI_SIZE, mc_buf_, calc_subpel_params_and_extend);
+      sse += block_sse(plane, mi_row, mi_col, block_size_wide[bsize], block_size_high[bsize]);
+    }
+    ev.sse[k] = sse;
+  }
+  c1b_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// One line per inter block of an inter frame: display hint, x y w h, class (S skip mode with no residual, s with one,
+// C compound, 0 / 1 single with no residual / with one), compound frame, its J (the --skip-txfm trial's: three planes'
+// squared error plus trial_lambda() times the block's CDF bits; -1: not coded through it), the best candidate's J (-1:
+// none), its pair and DRL index, that pair's lists / stack flags (else the first pair's), the candidates scored.
+void TileCoder::c1b_log(int mi_row, int mi_col, BLOCK_SIZE bsize, const C1bEval* ev, double bits) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const MB_MODE_INFO* const mbmi = xd_->mi[0];
+  if (!is_inter_block(mbmi, xd_->tree_type) || is_intrabc_block(mbmi, xd_->tree_type)) return;
+  const char cls = mbmi->skip_mode ? (mbmi->skip_txfm[0] ? 'S' : 's') : has_second_ref(mbmi) ? 'C' : mbmi->skip_txfm[0] ? '0' : '1';
+  double jc = -1, jb = -1;
+  int best = -1;
+  if (ev) {
+    const double lambda = trial_lambda();
+    double sse = 0;
+    for (int p = 0; p < av2_num_planes(cm_); p++) sse += block_sse(p, mi_row, mi_col, block_size_wide[bsize], block_size_high[bsize]);
+    jc = sse + lambda * bits;
+    for (int k = 0; k < ev->n; k++) {
+      const double j = ev->sse[k] + lambda * ev->cand[k].bits;
+      if (best < 0 || j < jb) jb = j, best = k;
+    }
+  }
+  const BlockWriter::C1bPair* q = ev && best >= 0 ? &ev->pairs[ev->cand[best].pair] : ev && ev->npairs ? &ev->pairs[0] : nullptr;
+  char line[192];
+  const int len = std::snprintf(line, sizeof(line), "%d %d %d %d %d %c %d %.1f %.1f %d %d %d %d %d %d\n",
+                                static_cast<int>(cm_->current_frame.display_order_hint), mi_col * MI_SIZE, mi_row * MI_SIZE,
+                                block_size_wide[bsize], block_size_high[bsize], cls,
+                                cm_->current_frame.reference_mode == REFERENCE_MODE_SELECT, jc, jb, q ? q->r0 : -1,
+                                q ? q->r1 : -1, best >= 0 ? ev->cand[best].drl : -1, q ? q->lists : 0, q ? q->stack : 0,
+                                ev ? ev->n : 0);
+  c1b_out_.s.append(line, static_cast<size_t>(std::max(0, len)));
+  c1b_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+}
+
 void TileCoder::code_block(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize,
-                         PARTITION_TREE* parent, const BlockDecision& d) {
+                           PARTITION_TREE* parent, const BlockDecision& d) {
+  rd_memo_.clear();
+  const int unit = c1b_unit(enc_.cfg_.c1b);
+  if (unit) c1b_seen = true;
+  const bool c1b = (c1b_file() || unit) && !trying_ && !frame_is_intra_only(cm_);
+  // X_C1B's counts, on the block's final coding (taken: 1 from skip mode, 2 from a single, 3 from a NEW compound).
+  auto tally = [&](int taken) {
+    const MB_MODE_INFO* const m = xd_->mi[0];
+    if (!unit || !is_inter_block(m, xd_->tree_type) || is_intrabc_block(m, xd_->tree_type)) return;
+    const long long a = static_cast<long long>(block_size_wide[bsize]) * block_size_high[bsize];
+    c1b_count[0] += a;
+    if (taken) c1b_count[taken] += a;
+    if (bw_->last_opfl() >= 0) c1b_count[bw_->last_opfl() ? 4 : 5]++, c1b_count[6] += std::llround(bw_->last_opfl_bits() * 1000);
+  };
+  if (!enc_.cfg_.skip_txfm || !d.inter || frame_is_intra_only(cm_)) {
+    // Limit: X_C1B works on the --skip-txfm trial (the default, --skip-txfm 3; no preset turns it off); with --skip-txfm 0
+    // it makes no offer and codes no second form, which the stderr count line says.
+    if (unit && !trying_ && d.inter && !frame_is_intra_only(cm_)) ++c1b_unscored;
+    code_block_once(mi_row, mi_col, partition, bsize, parent, d);
+    if (c1b && c1b_file()) c1b_log(mi_row, mi_col, bsize, nullptr, 0);
+    if (c1b) tally(0);
+    return;
+  }
+  MACROBLOCKD* const xd = xd_;
+  const CommonModeInfoParams& mp = cm_->mi_params;
+  const int planes = av2_num_planes(cm_);
+  const int bw = mi_size_wide[bsize], rows = std::min<int>(mi_size_high[bsize], mp.mi_rows - mi_row),
+            cols = std::min<int>(bw, mp.mi_cols - mi_col);
+  // What coding the block changes and reads: xd but its scratch (seg_mask to mv_refined; the few fields among them
+  // kept), the CDFs, the above entropy contexts over its columns, its MB_MODE_INFO and SUBMB_INFOs; the log is cut back.
+  constexpr size_t kHead = offsetof(MACROBLOCKD, seg_mask);
+  constexpr size_t kMid = offsetof(MACROBLOCKD, color_index_map_offset), kMidEnd = offsetof(MACROBLOCKD, tmp_sign);
+  constexpr size_t kTail = offsetof(MACROBLOCKD, mv_refined) + sizeof(MACROBLOCKD::mv_refined);
+  // The three saved ranges in AVM's field order, apart and inside the struct; eob_u_flag (saved alone) in the scratch
+  // between mid and tail, which the memcpy's skip.
+  static_assert(kHead <= kMid && kMid < kMidEnd && kMidEnd <= offsetof(MACROBLOCKD, eob_u_flag) &&
+                    offsetof(MACROBLOCKD, eob_u_flag) < kTail && kTail <= sizeof(MACROBLOCKD),
+                "MACROBLOCKD's layout changed: check code_block()'s saved ranges");
+  static thread_local std::vector<uint8_t> head(kHead);
+  static thread_local std::unique_ptr<FRAME_CONTEXT> fc = std::make_unique<FRAME_CONTEXT>();
+  uint8_t mid[kMidEnd - kMid], tail[sizeof(MACROBLOCKD) - kTail];
+  const uint8_t eob_u = xd->eob_u_flag;
+  uint8_t* const x = reinterpret_cast<uint8_t*>(xd);
+  std::memcpy(head.data(), x, kHead), std::memcpy(mid, x + kMid, sizeof(mid)), std::memcpy(tail, x + kTail, sizeof(tail));
+  *fc = *xd->tile_ctx;
+  ENTROPY_CONTEXT above[MAX_MB_PLANE][MAX_MIB_SIZE];
+  int above_n[MAX_MB_PLANE];
+  for (int p = 0; p < planes; p++) {
+    const int ss = xd->plane[p].subsampling_x;
+    above_n[p] = ((mi_col + bw + ss) >> ss) - (mi_col >> ss);
+    assert(above_n[p] <= MAX_MIB_SIZE);
+    std::copy_n(xd->above_entropy_context[p] + (mi_col >> ss), above_n[p], above[p]);
+  }
+  MB_MODE_INFO* const mi = &mp.mi_alloc[get_alloc_mi_idx(&mp, mi_row, mi_col)];
+  const MB_MODE_INFO mi_saved = *mi;
+  SUBMB_INFO* const subs = skip_subs_.data();
+  assert(rows * cols <= MAX_MIB_SIZE * MAX_MIB_SIZE);
+  for (int r = 0; r < rows; r++)
+    for (int c = 0; c < cols; c++) subs[static_cast<size_t>(r) * cols + c] = mp.mi_alloc_sub[get_alloc_mi_idx(&mp, mi_row + r, mi_col + c)];
+  SymbolLog* const log = bw_->log();
+  const size_t log_size = log->size();
+  const bool counting = log->counting().first;
+  const double outer = log->bits();  // trial_64()'s count so far
+  auto restore = [&] {
+    std::memcpy(x, head.data(), kHead), std::memcpy(x + kMid, mid, sizeof(mid)), std::memcpy(x + kTail, tail, sizeof(tail));
+    xd->eob_u_flag = eob_u;
+    log->restore_cdfs(log_size, xd->tile_ctx, *fc);  // the CDFs the first pass adapted, not all of them
+    for (int p = 0; p < planes; p++)
+      std::copy_n(above[p], above_n[p], xd->above_entropy_context[p] + (mi_col >> xd->plane[p].subsampling_x));
+    *mi = mi_saved;
+    for (int r = 0; r < rows; r++)
+      for (int c = 0; c < cols; c++) mp.mi_alloc_sub[get_alloc_mi_idx(&mp, mi_row + r, mi_col + c)] = subs[static_cast<size_t>(r) * cols + c];
+    log->truncate(log_size);
+  };
+  const double lambda = trial_lambda();
+  // X_C1B_LOG: the candidates scored on the block's starting state, then that state put back.
+  static thread_local C1bEval ev;
+  ev.n = 0;
+  const auto t_eval = std::chrono::steady_clock::now();
+  if (c1b) c1b_eval(mi_row, mi_col, partition, bsize, parent, d, ev), restore();
+  if (c1b && unit) c1b_ns_eval += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_eval).count();
+  const long long txbs = bw_->coded_txbs(), uv_txbs = bw_->coded_uv_txbs();
+  probe_ = true, probe_bits_ = probe_sse_ = -1, pred_saved_ = false;
+  log->set_counting({true, 0});
+  code_block_once(mi_row, mi_col, partition, bsize, parent, d);
+  probe_ = false;
+  double bits = log->bits();
+  if (probe_bits_ >= 0 && is_inter_block(xd->mi[0], xd->tree_type)) {  // else coded intra (forced), with no flag
+    // The coded J, only where the test reads it (no levels: skip_txfm 1 without the test).
+    auto coded_j = [&] {
+      double sse = 0;
+      for (int p = 0; p < planes; p++) sse += block_sse(p, mi_row, mi_col, block_size_wide[bsize], block_size_high[bsize]);
+      return sse + lambda * bits;
+    };
+    const double j_skip = probe_sse_ + lambda * (probe_bits_ + bw_->skip_txfm_bits());
+    // --skip-txfm 3 (cell 1g): not where the coded alternative codes a chroma coefficient.
+    const bool chroma_ok = enc_.cfg_.skip_txfm != 3 || bw_->coded_uv_txbs() == uv_txbs;
+    if (bw_->coded_txbs() == txbs || (chroma_ok && j_skip <= coded_j())) {
+      restore();
+      bw_->set_skip_txfm(true);
+      log->set_counting({true, 0});
+      pred_reuse_ = pred_saved_;
+      code_block_once(mi_row, mi_col, partition, bsize, parent, d);
+      pred_reuse_ = false;
+      bw_->set_skip_txfm(false);
+      bits = log->bits();
+    }
+  }
+  if (c1b && c1b_file()) c1b_log(mi_row, mi_col, bsize, &ev, bits);
+  int taken = 0;
+  if (c1b && unit) {
+    // X_C1B (spec 2026-11-28 sections 2 and 4, cells of 9176744): the decided block's J against each other coding's, both
+    // the --skip-txfm trial's J (three planes' squared error plus lambda times the block's bits on the live CDFs).
+    auto j_now = [&] {
+      double sse = 0;
+      for (int p = 0; p < planes; p++) sse += block_sse(p, mi_row, mi_col, block_size_wide[bsize], block_size_high[bsize]);
+      return sse + lambda * log->bits();
+    };
+    const MB_MODE_INFO* const m = xd->mi[0];
+    if (is_inter_block(m, xd->tree_type) && !is_intrabc_block(m, xd->tree_type)) {
+      const bool skip = m->skip_txfm[0];
+      double j = j_now();
+      auto code_as = [&](const BlockWriter::C1bCand* c, int force, std::atomic<long long>& t) {
+        const auto t0 = std::chrono::steady_clock::now();
+        restore();
+        bw_->set_c1b_offer(c, c ? ev.pairs[c->pair].r0 : 0, c ? ev.pairs[c->pair].r1 : 0);
+        bw_->set_opfl_force(force), bw_->set_skip_txfm(skip);
+        log->set_counting({true, 0});
+        code_block_once(mi_row, mi_col, partition, bsize, parent, d);
+        bw_->set_c1b_offer(nullptr, 0, 0), bw_->set_opfl_force(-1), bw_->set_skip_txfm(false);
+        const double jo = j_now();
+        t += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        return jo;
+      };
+      auto keep_if = [&](double jo, bool take) {  // the new coding, or the decided one coded again
+        if (take) return j = jo, bits = log->bits(), true;
+        code_as(nullptr, -1, c1b_ns_back);
+        bits = log->bits();
+        return false;
+      };
+      // Cell B: a NEW_NEWMV / JOINT_NEWMV block where use_optflow is coded, coded in its other form too.
+      const int form = bw_->last_opfl();
+      if ((unit == 2 || unit == 3) && form >= 0) {
+        const double jo = code_as(nullptr, 1 - form, c1b_ns_form);
+        keep_if(jo, jo < j);
+      }
+      // The candidate with the least J on the prediction (c1b_eval()'s).
+      int best = -1;
+      double jb = 0;
+      for (int k = 0; k < ev.n; k++)
+        if (const double jk = ev.sse[k] + lambda * ev.cand[k].bits; best < 0 || jk < jb) jb = jk, best = k;
+      const bool from_skip = skip && m->skip_mode, from_single = skip && !m->skip_mode && !has_second_ref(m);
+      const bool from_new = unit == 3 && has_second_ref(m) && !m->skip_mode &&
+                            (m->mode == NEW_NEWMV || m->mode == JOINT_NEWMV || m->mode == NEW_NEWMV_OPTFLOW || m->mode == JOINT_NEWMV_OPTFLOW);
+      if (best >= 0 && (from_skip || from_single) && (unit == 9 || jb < j)) {
+        // Cells A, B, C, P: the offer with no residual, for a block decided as skip mode or a single with none.
+        const double jo = code_as(&ev.cand[best], -1, c1b_ns_offer);
+        if (keep_if(jo, unit == 9 || jo < j)) taken = from_skip ? 1 : 2;
+      } else if (best >= 0 && from_new) {
+        // Cell C: the offer with the decided block's residual choice, for a NEW_NEWMV / JOINT_NEWMV block.
+        const double jo = code_as(&ev.cand[best], -1, c1b_ns_offer);
+        if (keep_if(jo, jo < j)) taken = 3;
+      }
+    }
+    if (taken) c1b_count[7] += std::llround(bits * 1000);
+    tally(taken);
+  }
+  log->set_counting({counting, outer + bits});
+}
+
+void TileCoder::code_block_once(int mi_row, int mi_col, PARTITION_TYPE partition, BLOCK_SIZE bsize,
+                                PARTITION_TREE* parent, const BlockDecision& d) {
   AV2_COMMON* const cm = cm_;
   MACROBLOCKD* const xd = xd_;
   const int num_planes = av2_num_planes(cm);

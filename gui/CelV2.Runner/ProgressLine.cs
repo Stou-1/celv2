@@ -34,6 +34,27 @@ namespace CelV2.Runner
         }
     }
 
+    // celv2enc --profile's summary: the lines from "celv2: profile begin" to "celv2: profile end" (markers kept).
+    public sealed class ProfileBlock
+    {
+        public const string BeginMarker = "celv2: profile begin", EndMarker = "celv2: profile end";
+        List<string> lines;  // null outside a block
+
+        public bool Open { get { return lines != null; } }  // a begin marker seen, its end not yet
+
+        // Each stderr line in order; returns the whole block at its end marker, else null.
+        public IReadOnlyList<string> Add(string line)
+        {
+            if (line == BeginMarker) lines = new List<string>();
+            if (lines == null) return null;
+            lines.Add(line);
+            if (line != EndMarker) return null;
+            var done = lines;
+            lines = null;
+            return done;
+        }
+    }
+
     // What the details window shows of the running (or last) encode: filled from any thread, read as a Snapshot.
     public sealed class EncodeDetails
     {
@@ -52,6 +73,9 @@ namespace CelV2.Runner
             public long ProjectedBytes = -1;      // the video's bytes at the end at this rate, -1 unknown
             public IReadOnlyList<string> Log = new string[0];
             public long LogLinesSeen;             // every line added, kept or not (the window appends the new ones)
+            public IReadOnlyList<string> Profile = new string[0];  // celv2enc --profile's summary (ProfileBlock), kept apart from the log's cap
+            public int RunId;                     // 1 up at each Begin: a new encode's log, even of the last one's length
+            public long Version;                  // 1 up at each change: the window skips copying an unchanged view
         }
 
         readonly object gate = new object();
@@ -59,30 +83,40 @@ namespace CelV2.Runner
         readonly Queue<string> log = new Queue<string>();
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         string name = "", stage = "", engine = "";
-        int pass;
-        long total, bytes, logSeen;
+        IReadOnlyList<string> profile = new string[0];
+        int pass, run;
+        long total, bytes, logSeen, version;
         double fps;
+
+        public long Version { get { lock (gate) return version; } }
+        public TimeSpan Elapsed { get { lock (gate) return clock.Elapsed; } }
 
         public void Begin(string name, long totalFrames, int fpsNum, int fpsDen)
         {
             lock (gate)
             {
+                run++; version++;
                 this.name = name ?? ""; stage = ""; engine = "";
                 pass = 0; total = totalFrames; bytes = 0;
                 fps = fpsNum > 0 && fpsDen > 0 ? (double)fpsNum / fpsDen : 0;
                 frames.Clear(); log.Clear(); logSeen = 0;
+                profile = new string[0];
                 clock.Restart();
             }
         }
 
-        public void End() { lock (gate) clock.Stop(); }
-        public void SetStage(string s) { lock (gate) stage = s ?? ""; }
-        public void SetEngine(string line) { lock (gate) engine = line ?? ""; }
+        // The last summary of this encode (サイズ指定's pass 2 replaces pass 1's).
+        public void SetProfile(IReadOnlyList<string> block) { lock (gate) { profile = block ?? new string[0]; version++; } }
+
+        public void End() { lock (gate) { clock.Stop(); version++; } }
+        public void SetStage(string s) { lock (gate) { stage = s ?? ""; version++; } }
+        public void SetEngine(string line) { lock (gate) { engine = line ?? ""; version++; } }
 
         public void AddFrame(FrameInfo f)
         {
             lock (gate)
             {
+                version++;
                 if (f.Frame <= 1 || pass == 0) { frames.Clear(); bytes = 0; pass++; stage = ""; }  // what ran before is over
                 frames.Add(f);
                 if (f.Bytes > 0) bytes += f.Bytes;
@@ -94,7 +128,7 @@ namespace CelV2.Runner
             lock (gate)
             {
                 log.Enqueue(line ?? "");
-                logSeen++;
+                logSeen++; version++;
                 while (log.Count > MaxLogLines) log.Dequeue();
             }
         }
@@ -112,7 +146,7 @@ namespace CelV2.Runner
                     Frames = frames.ToArray(), Bytes = bytes,
                     Kbps = seconds > 0 ? bytes * 8 / seconds / 1000 : 0,
                     ProjectedBytes = total > 0 && n > 0 ? bytes * total / n : -1,
-                    Log = log.ToArray(), LogLinesSeen = logSeen,
+                    Log = log.ToArray(), LogLinesSeen = logSeen, Profile = profile, RunId = run, Version = version,
                 };
             }
         }

@@ -77,7 +77,7 @@ struct FinalizePush {
   PlanePush s;
   uint64_t tab, refs, intra, costs, out;
   int64_t lam;
-  int sb_cols, row0;
+  int sb_cols, row0, intra_in_inter;  // celv2::kIntraInInterBits
 };
 static_assert(sizeof(FinalizePush) <= 128);
 
@@ -131,17 +131,22 @@ Kernels::Kernels(Context& ctx)
       finalize_(ctx.kernel(kSpv_finalize, sizeof(FinalizePush))) {
   downsample_.name = "downsample", subpel_.name = "subpel", me_.name = "me", me_wide_.name = "me wide", satd_.name = "satd";
   cost_.name = "cost inter", finalize_.name = "finalize";
-  Tables t;
-  const std::unique_ptr<TableData> d = make_tables(&t.n_intra_chunks, &t.n_inter_chunks);
-  table_data_ = ctx.buffer(sizeof(TableData));
-  ctx.upload(table_data_, d.get(), sizeof(TableData));
-  const uint64_t a = table_data_.addr;
-  t.inter_first = a + offsetof(TableData, inter_first), t.inter_b = a + offsetof(TableData, inter_b);
-  t.inter_k = a + offsetof(TableData, inter_k), t.intra_chunks = a + offsetof(TableData, intra_chunks);
-  t.inter_chunks = a + offsetof(TableData, inter_chunks);
-  tables_ = ctx.buffer(sizeof(Tables));
-  ctx.upload(tables_, &t, sizeof(Tables));
-  refs_ = ctx.buffer(sizeof(KRefs));
+  try {  // the destructor does not run for a constructor that throws: free what was made
+    Tables t;
+    const std::unique_ptr<TableData> d = make_tables(&t.n_intra_chunks, &t.n_inter_chunks);
+    table_data_ = ctx.buffer(sizeof(TableData));
+    ctx.upload(table_data_, d.get(), sizeof(TableData));
+    const uint64_t a = table_data_.addr;
+    t.inter_first = a + offsetof(TableData, inter_first), t.inter_b = a + offsetof(TableData, inter_b);
+    t.inter_k = a + offsetof(TableData, inter_k), t.intra_chunks = a + offsetof(TableData, intra_chunks);
+    t.inter_chunks = a + offsetof(TableData, inter_chunks);
+    tables_ = ctx.buffer(sizeof(Tables));
+    ctx.upload(tables_, &t, sizeof(Tables));
+    refs_ = ctx.buffer(sizeof(KRefs));
+  } catch (...) {
+    ctx.free(tables_), ctx.free(table_data_), ctx.free(refs_);
+    throw;
+  }
 }
 
 Kernels::~Kernels() {
@@ -176,7 +181,7 @@ void Kernels::costs(const DevPlane& src, const Refs& refs, int sb_cols, int row0
 void Kernels::finalize(const DevPlane& src, const Refs& refs, int sb_cols, int row0, int nrows, int64_t lambda_q8,
                        const Buffer& intra, const Buffer& costs, const Buffer& out) {
   const FinalizePush p{plane(src), tables_.addr, refs_buffer(refs).addr, intra.addr, costs.addr, out.addr, lambda_q8,
-                       sb_cols, row0};
+                       sb_cols, row0, celv2::kIntraInInterBits};
   ctx_.dispatch(finalize_, &p, static_cast<uint32_t>(sb_cols), static_cast<uint32_t>(nrows));
 }
 

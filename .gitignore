@@ -5,3 +5,7 @@ gui/bin/
 dist/
 build_prof/
 build_dev/
+*.pgd
+*.pgc
+build_lto/
+build_pgo/

@@ -1,6 +1,7 @@
 #include "io/y4m.h"
 
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -72,14 +73,23 @@ Y4mReader::Y4mReader(const std::string& path) {
     ss >> tok;
     if (tok != "YUV4MPEG2") throw std::runtime_error("not a y4m file: " + path);
     std::string color = "420";
+    // A header number: the whole text a positive int (std::stoi took "30x" and threw a bare "invalid stoi argument").
+    auto positive = [&](const std::string& s) {
+      int v = 0;
+      const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+      if (ec != std::errc() || end != s.data() + s.size() || v <= 0)
+        throw std::runtime_error("bad y4m header field " + tok + " (W, H and F's num:den must be positive integers): " + path);
+      return v;
+    };
     while (ss >> tok) {
       switch (tok[0]) {
-        case 'W': w_ = std::stoi(tok.substr(1)); break;
-        case 'H': h_ = std::stoi(tok.substr(1)); break;
+        case 'W': w_ = positive(tok.substr(1)); break;
+        case 'H': h_ = positive(tok.substr(1)); break;
         case 'F': {
           const auto colon = tok.find(':');
-          fps_num_ = std::stoi(tok.substr(1, colon - 1));
-          fps_den_ = std::stoi(tok.substr(colon + 1));
+          if (colon == std::string::npos) positive("");  // throws: no ':'
+          fps_num_ = positive(tok.substr(1, colon - 1));
+          fps_den_ = positive(tok.substr(colon + 1));
           break;
         }
         case 'C': color = tok.substr(1); break;
@@ -119,8 +129,12 @@ bool Y4mReader::read(Frame420& out) {
   std::string line;
   if (!read_line(line)) return false;
   if (line.rfind("FRAME", 0) != 0) throw std::runtime_error("bad y4m frame marker");
-  if (out.width != w_ || out.height != h_ || out.bit_depth != bit_depth_)
-    out = make_frame(w_, h_, bit_depth_);  // pad_frame refills padding (the file's depth first)
+  // One frame's planes, for the file's depth and the one asked for (8 -> 10 made a second frame per frame); they hold
+  // the file's depth until the conversion at the end. pad_frame refills padding.
+  const int planes_depth = std::max(bit_depth_, out_depth_);
+  if (out.width != w_ || out.height != h_ || out.bit_depth != out_depth_ || (planes_depth > 8 && out.hy.size() != out.y.size()))
+    out = make_frame(w_, h_, planes_depth);
+  out.bit_depth = bit_depth_;
   const int cw = (w_ + 1) / 2, ch = (h_ + 1) / 2;
   auto read_plane = [&](auto* p, int stride, int w, int h) {
     const size_t n = sizeof(*p);  // 2: little-endian samples, as Windows stores uint16_t
@@ -145,11 +159,9 @@ bool Y4mReader::read(Frame420& out) {
   if (out_depth_ == bit_depth_) return true;
   // To the depth asked for: 8 -> 10 exactly (the 8-bit planes stay as they are), 10 -> 8 rounded.
   if (out_depth_ > 8) {
-    Frame420 wide = make_frame(w_, h_, out_depth_);
-    for (auto [p8, p16] : {std::pair{&out.y, &wide.hy}, std::pair{&out.u, &wide.hu}, std::pair{&out.v, &wide.hv}})
+    for (auto [p8, p16] : {std::pair{&out.y, &out.hy}, std::pair{&out.u, &out.hu}, std::pair{&out.v, &out.hv}})
       for (size_t i = 0; i < p8->size(); i++) (*p16)[i] = static_cast<uint16_t>((*p8)[i] << (out_depth_ - 8));
-    wide.y.swap(out.y), wide.u.swap(out.u), wide.v.swap(out.v);
-    out = std::move(wide);
+    out.bit_depth = out_depth_;
   } else {
     out.bit_depth = 8;
     out.hy.clear(), out.hu.clear(), out.hv.clear();

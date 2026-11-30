@@ -1,6 +1,7 @@
 // Sequence header for celv2's minimal AV2 tool set (spec section 2: almost every tool declared off).
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 extern "C" {
@@ -18,6 +19,12 @@ struct SeqConfig {
   // Past frames kept as inter references (1..7). On anime clips 4 gave -8.6% bits at equal PSNR
   // against 1 for 8% of the 1080p speed; 7 gave another -1.9% for another 6%.
   int refs = 4;
+  // The sequence's reference slots, 8 or 16 (C4(B), --ref-slots; acts with refs 7 only). With 16, AV2's largest, 15
+  // take turns, so a 16-frame mini-GOP holds its whole pyramid (7 mids) with the anchors before it; AV2 still ranks at
+  // most 7 of them for a frame. Else 8 slots, refs of them taking turns. The library's default stays 8.
+  int ref_slots = 8;
+  // The reference slots taking turns (CodecState::begin_frame()), the newest shown frame in the slot above them.
+  int turns() const { return ref_slots == 16 && refs == 7 ? 15 : refs; }
   bool deblock = true;  // AVM's deblocking filter on all planes
   // Deblocking strength offset on every plane, in steps of 8 qindex (-16..15; + filters more).
   int deblock_delta = 0;
@@ -79,6 +86,14 @@ struct SeqConfig {
   // --warp: WARP_NEWMV blocks coding a rotation / zoom model (WARP_DELTA), fitted to the decision
   // engine's 8x8 MVs (BlockWriter::choose_warp()).
   bool warp = false;
+  // --opfl / --refinemv: optical flow and DMVR on NEW_NEWMV / JOINT_NEWMV, chosen per block by its luma RD cost
+  // (BlockWriter::inter_block_mode_info(); docs/superpowers/specs/2026-11-27-opfl-refinemv-design.md).
+  bool opfl = false;
+  bool refinemv = false;
+  // --near-opfl (unit c1b, cell C; plan 65271e6): decided blocks offered NEAR_NEARMV_OPTFLOW, with no residual and on NEW
+  // compound blocks with theirs, and NEW compound blocks coded in both use_optflow forms (TileCoder::code_block()). 3: on.
+  // The test switch X_C1B overrides it.
+  int c1b = 0;
   bool intra_tx_part = true;  // intra blocks may split their luma transform (TileCoder::choose_intra_tx_partition)
   bool cfl_rd = false;  // --cfl-rd: CfL / MHCCP estimated from the block's reconstructed luma (TileCoder::recon_luma_for_cfl)
   bool compound = true;  // inter frames with 2+ references may average two (REFERENCE_MODE_SELECT)
@@ -89,11 +104,23 @@ struct SeqConfig {
   bool rd_pass = true;
   bool rd_intra = false;  // RdPassParams::all_intra_modes
   bool intra64 = true;    // RdPassParams::intra64
+  bool intra64_inter = false;  // RdPassParams::intra64_inter
+  double intra64_alt = 0;      // RdPassParams::intra64_alt
+  double block128 = 0;         // --block128: TileCoder::trial_128()'s margin (0: off)
+  std::string alt;             // --alt: RdPassParams::alt_kinds
+  bool rd_chroma = false;      // --rd-chroma: RdPassParams::uv
+  int skip_txfm = 0;           // --skip-txfm: inter blocks may code no residual (TileCoder::code_block()); 3: not with chroma coded
+  int cdef_skip = 0;           // --cdef-skip: CDEF on skip_txfm blocks too, 1 always on, 2 chosen per frame (enable_cdef_on_skip_txfm)
+  int interp_filter = 0;       // --interp-filter: inter frames' filter, 0 EIGHTTAP_REGULAR, 1 MULTITAP_SHARP, 2 by frame
   double psy_rd = 0;      // --psy-rd strength (core/psy.h; 0: off)
   double psy_trellis = 0;  // --psy-trellis strength (quantize()'s psy before the block's weight; 0: off)
   bool psy_lines = false;  // --psy-rd's line rule (--tune animation) instead of the texture rule
   bool rd_zero = false;   // --rd-zero (core/quant.h's g_rd_zero)
+  double uv_bit_weight = 0.0125;  // chroma's plain-quantizer bit weight (core/quant.h's g_uv_bit_weight); 0.14 by --tune animation
   bool real_trellis = false;  // --real-trellis: the coder's TCQ levels by real bits (core/real_trellis.h)
+  int rd_share = -2;      // --preset fast: kRdHead, as CELV2_RD_SHARE=head (pipeline.cpp's rd_share(); the env wins); -2: the device's default
+  static constexpr int kRdHead = -3;  // part d's share, as CELV2_RD_SHARE=head (share 8, each row to the side that starts it)
+  std::string par = "acs";  // the parallel parts, as CELV2_PAR (pipeline.cpp's par_letters(); the env wins); on since R7's Ruling 2
   int engines = 1;        // decision engines the run may hold at once, sharing the GPU (vk_phase_layout())
   // --screen: 0 off (the sequence header as before), 1 the screen content tools (palette) on every
   // frame, 2 (auto) per frame by FrameSpec::screen.

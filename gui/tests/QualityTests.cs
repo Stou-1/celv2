@@ -14,7 +14,55 @@ namespace CelV2.Tests
             ("quality_probe_kbps_leaves_out_sample_starts", KbpsWithoutStarts),
             ("probe_reads_video_bit_rate", ReadsBitRate),
             ("keep_under_source_defaults_on", DefaultsOn),
+            ("quality_probe_appends_samples_without_their_headers", AppendsSamples),
+            ("quality_probe_skips_an_empty_sample", SkipsEmptySample),
         };
+
+        // A temp path of its own (GUID-named, as RunnerTests' WithTemp), so runs side by side never share a file.
+        static string TempPath(string name)
+        {
+            return Path.Combine(Path.GetTempPath(), "celv2qt_" + Guid.NewGuid().ToString("N") + "_" + name);
+        }
+
+        static string WriteSample(string name, string text)
+        {
+            string p = TempPath(name);
+            File.WriteAllBytes(p, System.Text.Encoding.ASCII.GetBytes(text));
+            return p;
+        }
+
+        // The first sample whole, the next one's header line left out.
+        static void AppendsSamples()
+        {
+            string a = WriteSample("celv2_sample_a.y4m", "YUV4MPEG2 W2 H2\nFRAME\nabcdef");
+            string b = WriteSample("celv2_sample_b.y4m", "YUV4MPEG2 W2 H2\nFRAME\nghijkl");
+            try
+            {
+                var o = new MemoryStream();
+                Check.That(QualityProbe.AppendSample(o, a, true), "first appended");
+                Check.That(QualityProbe.AppendSample(o, b, false), "second appended");
+                Check.Equal("YUV4MPEG2 W2 H2\nFRAME\nabcdefFRAME\nghijkl", System.Text.Encoding.ASCII.GetString(o.ToArray()), "samples");
+            }
+            finally { File.Delete(a); File.Delete(b); }
+        }
+
+        // An empty file, a header alone, or no line end (a sample past the video's end): nothing written, not even the
+        // header, so samples.y4m takes its header line from the first sample with frames.
+        static void SkipsEmptySample()
+        {
+            foreach (var text in new[] { "", "YUV4MPEG2 W2 H2\n", "YUV4MPEG2 W2 H2" })
+                foreach (bool first in new[] { true, false })
+                {
+                    string p = WriteSample("celv2_sample_empty.y4m", text);
+                    try
+                    {
+                        var o = new MemoryStream();
+                        Check.That(!QualityProbe.AppendSample(o, p, first), "skipped: \"" + text + "\" first " + first);
+                        Check.Equal(0L, o.Length, "nothing written: \"" + text + "\" first " + first);
+                    }
+                    finally { File.Delete(p); }
+                }
+        }
 
         // A bitrate halving every 20 qindex from 20000 kbps at 45: 1000 kbps is first met at
         // 45 + 20 * log2(20) = 131.4, so 132; the search lands within 2 of it in at most 7 trials.
@@ -38,7 +86,7 @@ namespace CelV2.Tests
         // 4 frames = 4 * 8 * 100 / (4 / 30) bits per second.
         static void KbpsWithoutStarts()
         {
-            string path = Path.Combine(Path.GetTempPath(), "celv2_quality_test.ivf");
+            string path = TempPath("celv2_quality_test.ivf");
             using (var w = new BinaryWriter(File.Create(path)))
             {
                 w.Write(new byte[32]);

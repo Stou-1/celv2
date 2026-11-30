@@ -11,8 +11,11 @@ Defaults only: an option given on the command line wins, as with `--tune`.
 | `--tune` | `--gop-trial` | `--gop-still` | `--deblock-search` | `--rd-intra` |
 |---|---|---|---|---|
 | none | on | 0.5 | on | on |
-| `animation` | on | 0.5 | off | on |
+| `animation` | on | 0.5 | off (on since 2026-11-22) | on |
 | `film` | off | film's 0.7 | on | on |
+
+Since 2026-11-22 `--deblock-search 1` and `--rd-intra 1` are the default for every tune, so the preset no longer sets them
+(docs/reports/2026-11-19-try-all-candidates-plan.md, the last section).
 
 - `--gop-trial`: a mini-GOP that passes the still threshold is coded both as one 16-frame mini-GOP
   and as two of 8; the one of lower J = SSE (Y+U+V, 10-bit values) + 0.025·step²·bits is kept. The

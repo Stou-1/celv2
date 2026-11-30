@@ -50,6 +50,7 @@ class SizeControl {
   struct Fit {
     double s, log2r;
   };
+  std::vector<Rec> by_frame() const;  // with mu_ held
   Fit fit(const std::function<bool(const Rec&)>& seen) const;
   int finest_fitting(size_t chunk, int lo, int hi) const;  // with mu_ held
   int workers_;

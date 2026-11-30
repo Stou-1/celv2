@@ -26,12 +26,14 @@ struct Buffer {
   uint64_t addr = 0;
 };
 
-// A buffer in host memory that batches copy from or into, mapped at `map`.
+// A buffer in host memory that batches copy from or into, mapped at `map`; made with host_buffer(size, true), kernels
+// reach it at `addr` too.
 struct HostBuffer {
   VkBuffer buf = VK_NULL_HANDLE;
   VkDeviceMemory mem = VK_NULL_HANDLE;
   size_t size = 0;
   void* map = nullptr;
+  uint64_t addr = 0;
 };
 
 // One compute shader taking `push_bytes` of push constants (its parameters, buffers by address).
@@ -59,14 +61,15 @@ class Context {
 
   const std::string& name() const { return name_; }
   VkQueueFlags queue_flags() const { return queue_flags_; }
+  bool has_fp64() const;  // shaderFloat64 is enabled (the device has it)
   VkDevice device() const { return dev_; }
   VkQueue queue() const { return queue_; }
   // What the largest device-local heap has left (VK_EXT_memory_budget), or its size without that.
   uint64_t free_vram() const;
 
-  Buffer buffer(size_t size);
+  Buffer buffer(size_t size, bool indirect = false);  // indirect: also dispatch_indirect()'s arguments
   void free(Buffer& b);
-  HostBuffer host_buffer(size_t size);  // cached where the driver has it (fast to read back)
+  HostBuffer host_buffer(size_t size, bool device_address = false);  // cached where the driver has it (fast to read back)
   void free(HostBuffer& b);
   // Synchronous copies (not inside a batch).
   void upload(const Buffer& dst, const void* src, size_t size);
@@ -79,12 +82,19 @@ class Context {
   void begin_batch();
   uint64_t submit();
   void wait(uint64_t value);
+  uint64_t completed() const;  // the batches done so far (any thread)
+  // From hold() to send_held(), submit() gives each batch its value but keeps it; send_held() sends them all in one
+  // vkQueueSubmit, in order, each signalling its own value. Nobody may wait() for a kept value before send_held()
+  // (begin_batch(), idle() and finish() send them first).
+  void hold();
+  void send_held();
   // Submits the open batch (if any) and waits for every batch.
   void finish();
   void copy(const Buffer& dst, size_t dst_off, const HostBuffer& src, size_t src_off, size_t size);
   void copy(const HostBuffer& dst, size_t dst_off, const Buffer& src, size_t src_off, size_t size);
-  // dst = data (size a multiple of 4, at most 65536 bytes), in order with the batch's work.
-  void update(const Buffer& dst, const void* data, size_t size);
+  // dst + offset = data (size and offset multiples of 4, at most 65536 bytes), in order with the batch's work (an
+  // offset only in a batch).
+  void update(const Buffer& dst, const void* data, size_t size, size_t offset = 0);
 
   template <size_t N>
   Kernel kernel(const uint32_t (&spv)[N], int push_bytes, int subgroup = 0) {
@@ -97,18 +107,28 @@ class Context {
   // unless then_barrier is false (dispatches on separate buffers, ordered by one barrier() after them).
   void dispatch(const Kernel& k, const void* push, uint32_t gx, uint32_t gy = 1, uint32_t gz = 1,
                 bool then_barrier = true);
+  // In a batch: k on the workgroup counts a VkDispatchIndirectCommand at args + offset holds when it runs (args made
+  // with buffer(size, true)), then a barrier() unless then_barrier is false.
+  void dispatch_indirect(const Kernel& k, const void* push, const Buffer& args, size_t offset, bool then_barrier = true);
   void barrier();  // in a batch: everything recorded so far before everything after
 
   // CELV2_VK_TIMES=1 (the speed-first spec's step 0): GPU time stamps around each dispatch and copy in a batch,
   // summed per GPU and kernel name over the process, and printed at its end. A barrier goes before each, so the
   // timed work runs one dispatch at a time (no overlap: totals above an untimed run's) and each interval is that
-  // dispatch's own time.
+  // dispatch's own time. CELV2_VK_TIMES=2 (C17 step 2d-2): none of those, only the spans between span_begin() and
+  // span_end() (a whole RD batch: its dispatches overlap as untimed).
+  void span_begin();
+  void span_end(const char* name);
   struct KernelTime {
     std::string device, kernel;
     uint64_t calls = 0;
     double ms = 0;
   };
   static std::vector<KernelTime> kernel_times();
+  // --profile 2 and up: as CELV2_VK_TIMES=1 for the Contexts made after (where the environment sets no level).
+  static void set_times(int level);
+  // The totals' "vk-times" lines on stderr, once (at the process's end, or before --profile's summary).
+  static void print_times();
 
  private:
   void copy(VkBuffer dst, VkBuffer src, size_t size);
@@ -116,6 +136,9 @@ class Context {
   void begin();
   void submit_wait();
   void to_host(VkCommandBuffer cb);
+  // The stages of the work a batch records: dispatches and copies or updates.
+  static constexpr VkPipelineStageFlags kWorkStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+  void barrier(VkPipelineStageFlags src, VkPipelineStageFlags dst);
   // Waits for this Context's submitted batches (not the open one, not other Contexts'). Before a free:
   // vkDeviceWaitIdle would wait for every Context on the GPU and needs all its queues held.
   void idle();
@@ -127,16 +150,18 @@ class Context {
     VkQueryPool qp = VK_NULL_HANDLE;  // CELV2_VK_TIMES: two stamps per mark
     std::vector<const char*> marks;
   };
-  static constexpr uint32_t kMarks = 256;  // stamped dispatches and copies a batch, at most
-  void stamp_begin();
-  void stamp_end(const char* name);
+  static constexpr uint32_t kMarks = 1024;  // stamped dispatches and copies a batch, at most
+  void stamp_begin(int level = 1);  // stamps when CELV2_VK_TIMES is level
+  void stamp_end(const char* name, int level = 1);
   void harvest(Batch& b);  // b's stamps into the totals (b done)
-  bool times_ = false;
+  int times_ = 0;  // CELV2_VK_TIMES: 1 each dispatch and copy, 2 the spans
   double tick_ms_ = 0;
   uint64_t tick_mask_ = 0;
   static constexpr size_t kMaxBatches = 256;
   std::vector<Batch> batches_;
   Batch* open_ = nullptr;
+  bool hold_ = false;
+  std::vector<Batch*> held_;  // submitted while held, not yet sent
   VkSemaphore timeline_ = VK_NULL_HANDLE;
   uint64_t submitted_ = 0;
 

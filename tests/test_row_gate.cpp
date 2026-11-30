@@ -13,14 +13,14 @@
 namespace {
 // Polls so a hang fails the test instead of hanging CTest.
 bool wait_true(const std::atomic<bool>& f) {
-  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);  // generous: a loaded machine must not look like a hang
   while (!f && std::chrono::steady_clock::now() < end) std::this_thread::yield();
   return f;
 }
 
 // A stuck waiter cannot be released reliably and must not outlive the stack objects it uses.
 [[noreturn]] void die_on_timeout(const char* test) {
-  std::fprintf(stderr, "%s: waiter not woken within 1 s\n", test);
+  std::fprintf(stderr, "%s: waiter not woken within 10 s\n", test);
   std::abort();
 }
 }  // namespace

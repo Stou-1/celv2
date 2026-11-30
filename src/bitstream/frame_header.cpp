@@ -72,7 +72,9 @@ std::vector<uint8_t> write_frame_header(const SeqConfig& c, CodecState& st, bool
   const FeatureFlags* const f = &cm->features;
   const SequenceHeader* const seq = &cm->seq_params;
   const CommonTileParams* const tiles = &cm->tiles;
-  std::vector<uint8_t> buf(256, 0);
+  size_t lr_bits = 0;
+  for (int p = 0; p < MAX_MB_PLANE; p++) lr_bits += st.lr_filter_bits(p).size();
+  std::vector<uint8_t> buf(kFrameHeaderBytes + (lr_bits + 7) / 8, 0);
   avm_write_bit_buffer wb = {buf.data(), 0};
   avm_wb_write_bit(&wb, 1);   // first_tile_group_in_frame
   avm_wb_write_uvlc(&wb, 0);  // cur_mfh_id; 0 -> seq_header_id follows
@@ -173,6 +175,7 @@ std::vector<uint8_t> write_frame_header(const SeqConfig& c, CodecState& st, bool
     if (ci->cdef_frame_enable) {
       avm_wb_write_literal(&wb, ci->cdef_damping - 3, 2);
       avm_wb_write_literal(&wb, ci->nb_cdef_strengths - 1, 3);
+      if (seq->enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_ADAPTIVE) avm_wb_write_bit(&wb, ci->cdef_on_skip_txfm_frame_enable);
       for (int i = 0; i < ci->nb_cdef_strengths; i++)
         for (const int s : {ci->cdef_strengths[i], ci->cdef_uv_strengths[i]}) {
           avm_wb_write_bit(&wb, s < 4);
@@ -271,6 +274,8 @@ std::vector<uint8_t> write_frame_header(const SeqConfig& c, CodecState& st, bool
     write_film_grain(&wb, cm->cur_frame->film_grain_params);
   // read_tile_indices_in_tilegroup(): all tiles in this one tile group.
   if (multi_tile) avm_wb_write_bit(&wb, 0);  // tile_start_and_end_present_flag
-  buf.resize(avm_wb_bytes_written(&wb));  // byte alignment with zero bits
+  const uint32_t bytes = avm_wb_bytes_written(&wb);
+  if (bytes > buf.size()) throw std::logic_error("frame header past its buffer (kFrameHeaderBytes)");
+  buf.resize(bytes);  // byte alignment with zero bits
   return buf;
 }

@@ -1,7 +1,7 @@
 // celv2enc: y4m (8-bit 4:2:0) -> IVF with GPU- or CPU-decided partitions/modes/motion and CPU
 // reconstruction.
 // Usage: celv2enc -i in.y4m -o out.ivf [--qindex 120] [--frames N] [--keyint 0] [--recon r.yuv]
-//                [--tile-columns L] [--tile-rows L] [--threads N] [--device auto|gpu|cpu|vulkan|vulkan2]
+//                [--tile-columns L] [--tile-rows L] [--threads N] [--cpu-threads N|auto] [--device auto|gpu|cpu|vulkan|vulkan2]
 //                [--refs N] [--scenecut 0|1] [--bframes N] [--bq D] [--aq D] [--pyramid 0|1] [--progress] [--psnr]
 //                [--tune film|animation|still]
 //   -i - reads the y4m from standard input (e.g. ffmpeg ... -f yuv4mpegpipe - | celv2enc -i - ...).
@@ -24,14 +24,37 @@
 //   and the height until under 2560, at most 16 tiles: 2 at 1080p, 4 at 4K, 16 at 8K and 16K); tiles are coded on --threads
 //   CPU threads (default 0 = one per tile); never more threads than tiles or CPU cores. With
 //   --device cpu, --threads limits only these tile threads; the decision threads take the other cores.
+//   --cpu-threads N|auto: the CPU threads the encoder sizes itself for, as if the machine had N logical
+//   processors (1..1024; default auto = this machine's). Every pool follows it: the decision and RD
+//   workers, the tile threads' cap, TPL, the frame filters and --workers auto. Fewer leaves cores to
+//   other software; the same bytes at any N. Threads are not pinned to CPUs, and a CPU mask does not
+//   change auto (it counts the machine's processors, 2026-11-26).
 //   --device: where the decisions run (default auto = the first discrete Vulkan GPU, else the CPU; gpu
 //   is that GPU and fails without one; vulkan / vulkan2 take the first / second one).
 //   All give the same output; the choice is printed once on stderr.
+//   On a GPU the RD pass's trials of CELV2_RD_SHARE eighths of the superblock rows are scored there (0..8 or auto;
+//   default 8, but 0 with --device vulkan2, whose share is not measured yet); every share gives the same bytes.
+//   G2: CELV2_RD_ALT (q, w, i, or 0; default qwi) scores those --alt kinds' new trials there too, and with
+//   CELV2_RD_SHARE=yield (the default where the share is 8 by default) an RD-pass worker takes a row's batch the GPU
+//   has not started; the same bytes in all. CELV2_RD_SHARE=head (part d of the parallel chain spec): share 8 with each
+//   row going to the side that starts it first, so an idle RD-pass worker takes the head rows; the same bytes.
+//   CELV2_PAR: the parallel chain's parts on, as letters (a: shadows and the second pipeline made after the chunk's
+//   keyframe, c: the deblocking search's candidates at once, s: shadow syncs in parallel;
+//   docs/superpowers/specs/2026-11-27-parallel-chain-design.md), "-" or "0" none (the off-switch);
+//   unset: acs (on since R7's Ruling 2). Speed only, the same bytes. An unknown letter is an error at start.
+//   The share and parts in effect are printed once: "celv2: settings: rd share <0..8|yield|head|auto|cpu>, par <letters|->,
+//   near-opfl <on|off>".
+//   CELV2_T3: the T3 gates on, as letters (q, w, p, i, Q: G-q at half J, I; core/rd_pass.cpp's t3_kinds()); unset: Q
+//   (the default since R7's Ruling 2), "-" or "0": none (the bytes before it).
 //   --list-devices: prints the usable devices, one "<--device value><TAB><name>" line each, and exits.
 //   --refs: past frames an inter frame may predict from (1..7, default SeqConfig's).
+//   --ref-slots 8|16: the sequence's reference slots, with --refs 7 only (else 8 whatever is given). 8 (the default,
+//   the user's decision 2026-11-18). 16 (merge step 4, C4(B)): 15 take turns, so a 16-frame mini-GOP keeps its whole
+//   pyramid and older anchors stay; about -0.4% at 120 frames and -0.8% on long sources. It needs a decoder with the
+//   fix: upstream dav2d (main as of 2026-11-18) decodes such streams wrongly in single frames; avmdec decodes them right.
 //   --bframes N: up to N frames between reference frames are coded after the next one (which is
-//   coded hidden and shown later), predicting from both sides (default 7 with --refs 5 or more and
-//   --qindex 100 or more, else 3); 0 codes every frame in order.
+//   coded hidden and shown later), predicting from both sides (default 15, cut to 8 by --gop-still, 7 with
+//   --tune animation, with --refs 5 or more and --qindex 100 or more, else 3); 0 codes every frame in order.
 //   --bq / --aq: qindex offsets of those B frames (default 16) and hidden frames (default -16).
 //   --pyramid 0|1: of 3 or more B frames, code the middle one right after the hidden frame, as a
 //   hidden reference the others also predict from, and so on in each half (default 1; 3 B frames
@@ -70,7 +93,8 @@
 //   2: -1.1% on average, Angel Beats +1.7%; 1: Angel Beats +3.2% (its scene-cut keyframes).
 //   --deblock-delta D: deblocking strength offset (-16..15, steps of 8 qindex; default 2).
 //   --deblock-search 0|1: per frame, the offset in {-4, -2, 0, 2, 4} whose deblocked frame is nearest
-//   the source (default 0; 1 with --preset max).
+//   the source (default 1; 120 frames 1080p q100-190 on X_TL 1.4, 8 sources: PSNR-YUV -0.326%, SSIMULACRA2 -0.253%,
+//   docs/reports/2026-11-19-try-all-candidates-plan.md; 0 with X_TL=1 the earlier default's bytes).
 //   --cdef 0|1: CDEF after deblocking, up to 8 strength pairs a frame, one picked per 64x64 unit (default 1).
 //   --ccso 0|1: cross-component sample offset after CDEF, on or off per unit and plane (default 1).
 //   --mrls 0|1: intra prediction from reference lines further out (default 1).
@@ -88,6 +112,13 @@
 //   --intra-txp 0|1: an intra block may split its luma transform into 2 or 4, chosen by the residual
 //       cost of each (default 1).
 //   --warp 0|1: local warp, rotation / zoom models coded per block, fitted to the engine's MVs (default 0).
+//   --opfl 0|1, --refinemv 0|1: optical flow / DMVR refinement of NEW_NEWMV and JOINT_NEWMV blocks, per block
+//       (default 0; --near-opfl, on by default, turns --opfl on).
+//   --near-opfl 0|1: with --opfl (which it turns on), decided blocks offered NEAR_NEARMV with the optical-flow
+//       refinement, kept by the coder's J; NEW compound blocks coded in both forms (unit c1b cell C). Default 1, but 0
+//       under --tune animation and --preset fast (the user's ruling of 2026-11-28; docs/design/constraints.md); the
+//       command line wins. 120 frames 1080p q100-190 YUV: 吉村 -0.98%, crowd_run -2.83%, park_joy -1.74%; one anime
+//       source measured worse with it (AIR +0.39% under --tune animation). Under --skip-txfm 0 no block gets the offer.
 //   --interintra 0|1: inter-intra, a single-reference prediction blended with an intra one, per block
 //       (default 0).
 //   --cfl 0|1: chroma predicted from the reconstructed luma, scaling derived from the neighbours or
@@ -105,11 +136,15 @@
 //   --level-step N: the qindex step from one pyramid level to the next (default 8).
 //   --level-step-16 N: the same in mini-GOPs over 8 frames (default: --level-step).
 //   --gop-still T: with mini-GOPs over 8 frames, one takes 16 only where the still share to its last
-//   frame reaches T, else 8 (0..1; default 0: always the full length).
+//   frame reaches T, else 8 (0..1; default 0.7, 0.85 with --tune animation, 0 with --tune still: always the full length).
 //   --preset max: speed ignored for quality and size (docs/superpowers/specs/2026-10-31-celv2-preset-max-design.md):
-//   16-frame mini-GOPs where --bframes is not given (as --tune), --gop-still 0.5, --gop-trial 1,
-//   --deblock-search 1, --rd-intra 1; with --tune animation no --deblock-search, with --tune film no --gop-trial
-//   (nor its --gop-still).
+//   16-frame mini-GOPs where --bframes is not given (also with --tune animation), --gop-still 0.5, --gop-trial 1;
+//   with --tune film no --gop-trial (nor its --gop-still).
+//   --preset fast: --alt 0 --intra64-alt 0 --near-opfl 0, everything else the default's; options given on the command line win
+//   (the speed gate of v0.4.0: CPU at most v0.3.0's; docs/reports/2026-11-19-try-all-candidates-plan.md). Chroma's
+//   bit weight is 0.185 with --tune animation, else 0.1 (uv2, user 11-26: luma no worse than v0.3.0 on any source).
+//   On the first GPU its RD share is head, as CELV2_RD_SHARE=head (the same bytes as 8), unless CELV2_RD_SHARE
+//   is set; --device vulkan2 keeps its 0.
 //   --gop-trial 0|1: a mini-GOP over 8 frames is coded both as it is and as 8 + the rest, and the one
 //   with the lower squared error + sse_per_bit x bits kept (default 0; 1 with --preset max).
 //   --pass 1 --stats F: writes each IVF frame's bytes to F, with --gop-trial 0 --deblock-search 0
@@ -128,20 +163,28 @@
 //   pipelines, written in order: the same bytes as 1 (the default). --chunk-memory MB: the frames
 //   read ahead for them (default 4096; the reader waits beyond it). --workers auto: one per 16
 //   hardware threads, 1..4 (provisional). --memory-limit MB: at most this (default 80% of the
-//   installed RAM): fewer workers, then no parallel B frames (the same bytes), then no GOP trial
+//   installed RAM): fewer workers, then no parallel B frames (other bytes: every B frame keeps a slot), then no GOP trial
 //   (unless given), each with a warning. --priority normal|below: the process's priority class
 //   (default normal; below: other software stays smooth while it runs; the same bytes).
+//   --profile 0|1|2|3: measure where the time goes (default 0, off). 1: CPU time by stage; 2: and the GPU's time by kernel;
+//   3: and the RD pass's parts and counts. At the end a summary on stderr between "celv2: profile begin" and
+//   "celv2: profile end" (wall, process CPU, cores busy, CPU % by stage, GPU busy % by kernel group, the frame wall's top
+//   part), after the detailed lines. Measuring slows the encode (CPU timers, GPU time stamps); the bytes do not change.
+//   Its cost, 1080p anime 33 frames q130 (2026-11-28, shared machine, medians of 3): 1 +19% CPU, about +20-30% time;
+//   2 +24% CPU, about +20% time; 3 6.3x the CPU and 7.5x the time (the RD pass's counters).
+//   --profile 3 also switches the RD share to 0 (the CPU scores every RD trial, timing its parts).
 //   --tune film|animation|still: settings by content (x264's --tune); options given on the command
-//   line override them. All take 16-frame mini-GOPs where --bframes is not given (with --refs 5 or
-//   more and --qindex 100 or more). film: --gop-still 0.7 --deltaq 1 --grain 25 (not with --target-vmaf). animation: --gop-still 0.85
+//   line override them. animation takes 8-frame mini-GOPs where --bframes is not given (--bframes 7; 16 with --preset
+//   max; 2026-11-25), the others and no tune 16 where still. film: --deltaq 1 --grain 25 (not with --target-vmaf). animation: --gop-still 0.85
 //   --kq -8 --key-boost 64 --level-step-16 2 --deblock-delta 0 --tmv 1 --key-filter 1 --rd-zero 1. still: 16 frames throughout. 120 frames 1080p
 //   q100-190 against no tune: animation on six anime sources -0.13 to -13.5% (AM -2.2%, kaguya
 //   -13.5%, Dragon Maid -0.3%, AIR -0.8%, chika -0.8%, Angel Beats -0.1%); docs/design/2026-10-30-tunes.md.
 //   --tcq 0|1: trellis coded quantization of luma (default 1).
 //   --rd-pass 0|1: re-pick the decision engine's partitions and modes on the CPU by estimated
 //   rate and distortion (default 1; -10 to -18% BD-rate on 1080p clips, 25% slower at 1080p).
-//   --rd-intra 0|1: the RD pass tries every intra mode, not only the engine's best (default 0, 1 with
-//   --preset max; 120 frames 1080p q100-190: -0.18% BD-rate on average, about 60% slower).
+//   --rd-intra 0|1: the RD pass tries every intra mode, not only the engine's best (default 1; 120
+//   frames 1080p q100-190, 8 sources, on X_TL 1.4 --deblock-search 1: PSNR-YUV -0.244%, SSIMULACRA2 -0.154%,
+//   live action -0.105%, 1.75x the CPU; docs/reports/2026-11-19-try-all-candidates-plan.md; 0 the earlier bytes).
 //   --rd-zero 0|1: zero residual by RD: the trellis takes its end of block or all zero by J, the plain path weighs a block's
 //   levels against none (default 0, 1 with --tune animation). 120 frames 1080p q100-190 at --paq 0, PSNR-Y / SSIMULACRA2 / XPSNR BD-rate: five anime
 //   -0.84 / -1.88 / -0.51%, three live action -0.56 / +0.37 / +4.76%, which lose detail
@@ -154,12 +197,47 @@
 //   docs/superpowers/specs/2026-11-04-intrabc-palette-design.md).
 //   --intra64 0|1: intra frames also take 64x64, 64x32 and 32x64 intra blocks (default 1; one frame
 //   q100-190: AIR OP -12.3%, Dragon Maid -9.3%, AM -1.2%, Flash +1.3 / -1.3% BD-rate).
+//   --intra64-inter 0|1: inter frames too (default 0; docs/reports/2026-11-16-intra-in-inter.md).
+//   --intra64-alt M: in inter frames a 64x64's best 64-size intra choice is coded for real against the RD pass's tree
+//   where its estimate is within M times the tree's (default 2; 0 off, a0ab0c1's bytes; 120 frames 1080p q100-190
+//   against 0: PSNR-YUV -1.26%, SSIMULACRA2 -2.31%, S1 CPU a frame +86%; docs/reports/2026-11-16-intra-in-inter.md).
+//   --block128 M: a 128x128 superblock is coded for real as one 128 intra block, against its four 64x64s as decided,
+//   where the RD pass's estimate of the 128 block is within M times the quarters' J (default 0, off;
+//   docs/superpowers/specs/2026-11-16-block-128-design.md).
+//   --alt KINDS: in inter frames the RD pass decides each 64x64 again per kind, and a tree that differs is coded for
+//   real against the first (docs/superpowers/specs/2026-11-16-alt-trees-design.md): r each reference's best MV, c every
+//   pair, w full search, q a quarter pel around each single trial, l X_ALTS's bit weights, p the MV price against the
+//   stacks recorded while the coder trial-codes the first tree (docs/superpowers/specs/2026-11-16-priced-tree-in-
+//   coder-design.md). Default wpql (merge step 2; 0 off, step 1's bytes; 120 frames 1080p q100-190 against off:
+//   PSNR-YUV -3.910%, SSIMULACRA2 -4.224%; docs/reports/2026-11-17-kept-list-120f-a1.md).
+//   --rd-chroma 0|1: chroma in the RD pass's decisions, the coder's way (default 1, merge step 3; 0 off, step 2's bytes;
+//   120 frames against off: PSNR-YUV -1.318%, Y -0.315%, SSIMULACRA2 -2.036%; X_UVD its distortion weight, default 0.5,
+//   X_UVRDW its bit weight, default the pass's own; the CPU scores every trial; docs/reports/2026-11-16-w4-chroma.md).
+//   --skip-txfm 0|1|3: 1 an inter block is coded with no residual (skip_txfm 1) where its levels are all zero or where
+//   that costs less (J of the block's squared error and bits, both coded for real; docs/reports/2026-11-19-try-all-
+//   candidates-plan.md, 0-D cell 1). 3: as 1, but not where the block coded with its residual has a chroma coefficient
+//   (cell 1g). Default 3 with --cdef-skip 2 (st3; 120 frames against 0 / 0: PSNR-YUV -0.438%, SSIMULACRA2 -0.585%);
+//   --skip-txfm 0 --cdef-skip 0 the old default's bytes.
+//   --cdef-skip 0|1|2: 1 the sequence's enable_cdef_on_skip_txfm always on, CDEF also filtering blocks coded with no
+//   residual (--skip-txfm; cell 1b); 0 disabled. 2 (the default): the sequence adaptive, each frame's
+//   cdef_on_skip_txfm_frame_enable chosen by J over the frame both ways (cell 1b2); stderr: one line a frame.
+//   --interp-filter 0|1|2: inter frames' interpolation filter (not switchable): 0 EIGHTTAP_REGULAR (the default), 1
+//   MULTITAP_SHARP (0-D cell 2), 2 chosen per frame among regular, smooth and sharp by the luma error of the RD pass's
+//   inter blocks predicted with each (0-D cell 3). The RD pass predicts with the regular filter either way.
 //   --parallel-b auto|0|1: code a mini-GOP's B frames at once, all but the last then not referencing
 //   each other (+1.4% / +3.2% BD-rate at qindex 45-180 / 30-75 on anime clips). auto (the default):
 //   up to 2 x 4K pixels, where it is faster (4K: 8.2 -> 8.9 fps; 8K: no gain; 16K: 1.55 -> 1.44 fps).
+//   --leaf-slot 0|1: 0 (the default since T1, 2026-11-25; W4e, docs/superpowers/specs/2026-11-24-w4-and-after-design.md
+//   V1; C-0009 passed at 33 and 120 frames, R5 wall -4.0% / -1.8%): no B frame keeps a reference slot, so the next
+//   mini-GOP starts after the last mid frame, beside the B frames (frames in flight); but the first mini-GOP after a
+//   keyframe, and one whose next mini-GOP could reach over 31 frames past the last kept, keep it (order hints; upstream
+//   dav2d misdecoded a frame 42 past it). 1: a mini-GOP's last B frame keeps a slot the next anchor reads (the old
+//   default's bytes). Inert with --parallel-b 0.
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <filesystem>
 #include <optional>
 #include <cmath>
@@ -172,9 +250,11 @@
 #include <deque>
 #include <future>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -184,6 +264,7 @@
 #include "core/scene_cut.h"
 #include "chunk_coder.h"
 #include "core/size_control.h"
+#include "core/threads.h"
 #include "core/vmaf_probe.h"
 #include "core/tpl.h"
 #include "io/ivf.h"
@@ -208,7 +289,7 @@ std::vector<uint8_t> parse_mdcv(const std::string& s) {
   std::vector<uint8_t> out;
   for (long long c : {rx, ry, gx, gy, bx, by, wx, wy}) {
     if (c < 0 || c > 50000) throw std::invalid_argument("--mdcv chromaticity must be 0..50000 (units of 0.00002)");
-    put_be(out, static_cast<uint32_t>(std::llround(c * 0.00002 * 65536)), 2);
+    put_be(out, static_cast<uint32_t>(std::min(65535LL, std::llround(c * 0.00002 * 65536))), 2);  // 50000 (1.0): 0xffff, not a wrap to 0
   }
   if (lmin < 0 || lmax <= lmin || lmax > 100000000) throw std::invalid_argument("--mdcv luminance out of range");
   put_be(out, static_cast<uint32_t>(std::llround(lmax * 0.0001 * 256)), 4);
@@ -232,6 +313,7 @@ struct Args {
   int qindex = 120, frames = 0, keyint = 0;
   int tile_cols_log2 = -1, tile_rows_log2 = -1, threads = 0;  // -1: from the frame size
   int refs = 0;  // 0: SeqConfig's default
+  int ref_slots = 8;  // --ref-slots
   // Coded depth: 10 by default, 8-bit inputs too (33 frames 1080p q100-190 against 8: anime A Y -20.1%,
   // anime C -12.5%, anime B -4.3%, live action -7.7% BD-rate, the same speed).
   int bit_depth = 10;
@@ -241,8 +323,8 @@ struct Args {
   bool scenecut = true;
   // On anime clips 2 B frames at qindex offsets +16 (B) / -16 (hidden reference frames) gave
   // -13% BD-rate at qindex 45-180 and -6% at 30-75 (offsets of +-12% of the qindex were worse).
-  int bframes = -1;  // -1: 7 with 5 or more references, else 3
-  bool long_gop = false;  // --tune: bframes' default 15 instead of 7
+  int bframes = -1;  // -1: 15 with 5 or more references (7 with short_gop), else 3
+  bool short_gop = false;  // --tune animation without --preset max: bframes' default 7 instead of 15
   double gop_still = 0;   // a mini-GOP over 8 frames only where its still share reaches this
   bool key_filter = false;
   int key_boost = 48, anchor_boost = 0;  // qindex down by up to these with the still share
@@ -271,7 +353,7 @@ struct Args {
   int tplq = 3;  // 1: keyframes' qindex from TPL; 2: anchors' too; 3: anchors' only
   bool list_devices = false;
   int kq = 0;  // keyframe qindex offset
-  bool deblock_search = false;  // per frame, the deblocking offset of the lowest squared error
+  bool deblock_search = true;  // per frame, the deblocking offset of the lowest squared error
   int deblock_delta = 2;  // with CDEF: -0.7% / -0.1% BD-rate at qindex 45-180 / 30-75 on anime clips
   bool cdef = true;
   bool ccso = true;
@@ -283,6 +365,7 @@ struct Args {
   bool lr_uv = true;
   bool interintra = false;
   bool warp = false;
+  bool opfl = false, refinemv = false, near_opfl = false;
   bool intra_txp = true;
   // --cfl-rd: 120 frames 1080p q100-190 against 0, Y / YUV 6:1:1: mean -0.02 / -0.84%, every
   // source's YUV negative (吉村 -2.20%), Y within +0.17% (AIR).
@@ -293,19 +376,30 @@ struct Args {
   bool flex_mv = true;
   bool tcq = true;
   bool rd_pass = true;
-  bool rd_intra = false;
+  bool rd_intra = true;
   bool rd_zero = false;
   bool real_trellis = true;  // --real-trellis
   bool intra64 = true;
+  bool intra64_inter = false;
+  double intra64_alt = 2;
+  double block128 = 0;
+  std::string alt = "wpql";  // --alt
+  bool rd_chroma = true;     // --rd-chroma
+  int skip_txfm = 3;         // --skip-txfm
+  int interp_filter = 0;     // --interp-filter
+  int cdef_skip = 2;         // --cdef-skip
   Device device = Device::Auto;
   bool progress = false;
   bool psnr = false;
   int parallel_b = -1;  // -1: auto
+  int leaf_slot = 0;   // --leaf-slot (0 since T1)
   int workers = 1;  // --workers: scene chunks coded at once (0: auto)
+  int cpu_threads = 0;  // --cpu-threads (0: auto)
   int memory_limit = 0;  // --memory-limit MB (0: 80% of the installed RAM)
   bool gop_trial_given = false;  // --gop-trial on the command line (the memory cap leaves it alone)
   int chunk_memory = 4096;  // --chunk-memory: MB of frames read ahead for the workers
   bool below_priority = false;  // --priority below
+  int profile = 0;  // --profile
 };
 
 // Reads frames on its own thread, up to `depth` ahead of take(): a mini-GOP takes bframes + 1
@@ -409,8 +503,11 @@ class ReadAhead {
 
 int to_int(const char* s, const char* name) {
   char* end = nullptr;
-  const long v = std::strtol(s, &end, 10);
-  if (!*s || *end) throw std::invalid_argument(std::string("bad value for ") + name + ": " + s);
+  errno = 0;
+  const long long v = std::strtoll(s, &end, 10);
+  // Out of range: an error, not the nearest int (strtol's quiet LONG_MAX read 99999999999 as 2147483647).
+  if (!*s || *end || errno == ERANGE || v < INT_MIN || v > INT_MAX)
+    throw std::invalid_argument(std::string("bad value for ") + name + ": " + s);
   return static_cast<int>(v);
 }
 
@@ -444,6 +541,10 @@ Args parse(int argc, char** argv) {
     else if (k == "--tile-rows") a.tile_rows_log2 = to_int(v, "--tile-rows");
     else if (k == "--threads") a.threads = to_int(v, "--threads");
     else if (k == "--refs") a.refs = to_int(v, "--refs");
+    else if (k == "--ref-slots") {
+      a.ref_slots = to_int(v, "--ref-slots");
+      if (a.ref_slots != 8 && a.ref_slots != 16) throw std::invalid_argument("--ref-slots must be 8 or 16");
+    }
     else if (k == "--colour") {
       const std::string c = v;
       a.colour = c == "709" ? 1 : c == "pq" ? 2 : c == "hlg" ? 3 : 0;
@@ -465,11 +566,11 @@ Args parse(int argc, char** argv) {
     else if (k == "--gop-still") {
       char* end = nullptr;
       a.gop_still = std::strtod(v, &end);
-      if (!*v || *end || a.gop_still < 0 || a.gop_still > 1) throw std::invalid_argument("--gop-still must be 0..1");
+      if (!*v || *end || !(a.gop_still >= 0 && a.gop_still <= 1)) throw std::invalid_argument("--gop-still must be 0..1");
     }
     else if (k == "--preset") {
       a.preset = v;
-      if (a.preset != "max") throw std::invalid_argument("--preset must be max");
+      if (a.preset != "max" && a.preset != "fast") throw std::invalid_argument("--preset must be max or fast");
     }
     else if (k == "--gop-trial") a.gop_trial = to_int(v, "--gop-trial") != 0, a.gop_trial_given = true;
     else if (k == "--pass") {
@@ -481,6 +582,10 @@ Args parse(int argc, char** argv) {
       a.workers = std::string(v) == "auto" ? 0 : to_int(v, "--workers");
       if (a.workers < 0 || a.workers > 16 || std::string(v) == "0") throw std::invalid_argument("--workers must be 1..16 or auto");
     }
+    else if (k == "--cpu-threads") {
+      a.cpu_threads = std::string(v) == "auto" ? 0 : to_int(v, "--cpu-threads");
+      if (a.cpu_threads < 0 || a.cpu_threads > 1024 || std::string(v) == "0") throw std::invalid_argument("--cpu-threads must be 1..1024 or auto");
+    }
     else if (k == "--memory-limit") {
       a.memory_limit = std::string(v) == "auto" ? 0 : to_int(v, "--memory-limit");
       if (a.memory_limit < 0 || std::string(v) == "0") throw std::invalid_argument("--memory-limit must be MB above 0, or auto");
@@ -488,6 +593,10 @@ Args parse(int argc, char** argv) {
     else if (k == "--priority") {
       if (std::string(v) != "normal" && std::string(v) != "below") throw std::invalid_argument("--priority must be normal or below");
       a.below_priority = std::string(v) == "below";
+    }
+    else if (k == "--profile") {
+      a.profile = to_int(v, "--profile");
+      if (a.profile < 0 || a.profile > 3) throw std::invalid_argument("--profile must be 0..3");
     }
     else if (k == "--chunk-memory") {
       a.chunk_memory = to_int(v, "--chunk-memory");
@@ -563,6 +672,9 @@ Args parse(int argc, char** argv) {
     else if (k == "--lr-uv") a.lr_uv = to_int(v, "--lr-uv") != 0;
     else if (k == "--interintra") a.interintra = to_int(v, "--interintra") != 0;
     else if (k == "--warp") a.warp = to_int(v, "--warp") != 0;
+    else if (k == "--opfl") a.opfl = to_int(v, "--opfl") != 0;
+    else if (k == "--near-opfl") a.near_opfl = to_int(v, "--near-opfl") != 0;
+    else if (k == "--refinemv") a.refinemv = to_int(v, "--refinemv") != 0;
     else if (k == "--intra-txp") a.intra_txp = to_int(v, "--intra-txp") != 0;
     else if (k == "--cfl-rd") a.cfl_rd = to_int(v, "--cfl-rd") != 0;
     else if (k == "--cfl") a.cfl = to_int(v, "--cfl") != 0;
@@ -575,9 +687,41 @@ Args parse(int argc, char** argv) {
     else if (k == "--rd-zero") a.rd_zero = to_int(v, "--rd-zero") != 0;
     else if (k == "--real-trellis") a.real_trellis = to_int(v, "--real-trellis") != 0;
     else if (k == "--intra64") a.intra64 = to_int(v, "--intra64") != 0;
+    else if (k == "--intra64-inter") a.intra64_inter = to_int(v, "--intra64-inter") != 0;
+    else if (k == "--intra64-alt") {
+      char* end = nullptr;
+      a.intra64_alt = std::strtod(v, &end);
+      if (!*v || *end || !(a.intra64_alt >= 0 && a.intra64_alt <= 100)) throw std::invalid_argument(std::string("--intra64-alt must be 0..100: ") + v);
+    }
+    else if (k == "--block128") {
+      char* end = nullptr;
+      a.block128 = std::strtod(v, &end);
+      if (!*v || *end || !(a.block128 >= 0 && a.block128 <= 100)) throw std::invalid_argument(std::string("--block128 must be 0..100: ") + v);
+    }
+    else if (k == "--alt") {
+      a.alt = std::string(v) == "0" ? "" : v;
+      if (a.alt.find_first_not_of("rcwqpl") != std::string::npos) throw std::invalid_argument(std::string("--alt: kinds among rcwqpl: ") + v);
+    }
+    else if (k == "--rd-chroma") a.rd_chroma = to_int(v, "--rd-chroma") != 0;
+    else if (k == "--cdef-skip") {
+      a.cdef_skip = to_int(v, "--cdef-skip");
+      if (a.cdef_skip < 0 || a.cdef_skip > 2) throw std::invalid_argument(std::string("--cdef-skip must be 0..2: ") + v);
+    }
+    else if (k == "--skip-txfm") {
+      a.skip_txfm = to_int(v, "--skip-txfm");
+      if (a.skip_txfm < 0 || a.skip_txfm > 3 || a.skip_txfm == 2) throw std::invalid_argument(std::string("--skip-txfm must be 0, 1 or 3: ") + v);
+    }
+    else if (k == "--interp-filter") {
+      a.interp_filter = to_int(v, "--interp-filter");
+      if (a.interp_filter < 0 || a.interp_filter > 2) throw std::invalid_argument(std::string("--interp-filter must be 0..2: ") + v);
+    }
     else if (k == "--deblock-delta") a.deblock_delta = to_int(v, "--deblock-delta");
     else if (k == "--deblock-search") a.deblock_search = to_int(v, "--deblock-search") != 0;
     else if (k == "--parallel-b") a.parallel_b = std::string(v) == "auto" ? -1 : to_int(v, "--parallel-b") != 0;
+    else if (k == "--leaf-slot") {
+      a.leaf_slot = to_int(v, "--leaf-slot");
+      if (a.leaf_slot != 0 && a.leaf_slot != 1) throw std::invalid_argument("--leaf-slot must be 0 or 1");
+    }
     else if (k == "--device") {
       const std::string d = v;
       if (d == "auto") a.device = Device::Auto;
@@ -595,9 +739,11 @@ Args parse(int argc, char** argv) {
   if (a.tplq < 0 || a.tplq > 3) throw std::invalid_argument("--tplq must be 0, 1, 2 or 3");
   // --tune: settings by content, each only where the command line does not set it.
   auto unset = [&](const char* opt) { return std::find(given.begin(), given.end(), opt) == given.end(); };
-  if (!a.tune.empty() || a.preset == "max") a.long_gop = true;
-  if (a.tune == "film" || a.tune == "animation")
-    if (unset("--gop-still")) a.gop_still = a.tune == "film" ? 0.7 : 0.85;
+  // Untuned as film since 2026-11-24 (plan 3043799; 120 frames 1080p q100-190 against 8-frame mini-GOPs, YUV 6:1:1:
+  // yo -6.4%, crowd_run and park_joy the same bytes, never still enough for 16; untuned anime +0.2 to +0.4%: use --tune animation).
+  if (a.tune != "still" && unset("--gop-still")) a.gop_still = a.tune == "animation" ? 0.85 : 0.7;
+  // animation keeps 8-frame mini-GOPs (120 frames Dragon Maid YUV -0.18%, the other anime the same bytes; 2026-11-25).
+  if (a.tune == "animation" && a.preset != "max") a.short_gop = true;
   if (a.tune == "film" && unset("--deltaq")) a.deltaq = true;
   // By viewing (吉村, crowd_run q150, docs/reports/2026-11-04-film-grain.md). --target-vmaf scores the
   // frames without the grain, so it would pay to code back what the denoising took out.
@@ -628,15 +774,19 @@ Args parse(int argc, char** argv) {
   // After the tune: its --gop-still gives way to the trial's wider one. By content (120 / 600 frames
   // 1080p q100-190, docs/design/2026-10-31-preset-max.md): the trial gains on anime (PSNR -1.9 to
   // -2.4% on the mixed stretches) but loses on live action (蜷画搗 PSNR +1.1%, VMAF +2.4%; bits weighed
-  // x4 PSNR -0.8% but VMAF +2.5%); the deblocking search gains on live action (VMAF -0.3 to -4.1%)
-  // but loses on anime (VMAF up to +4.2%).
+  // x4 PSNR -0.8% but VMAF +2.5%). The deblocking search and --rd-intra are the default for every tune since fa5d763.
   if (a.preset == "max") {
-    const bool trial = a.tune != "film", search = a.tune != "animation";
+    const bool trial = a.tune != "film";
     if (trial && unset("--gop-still")) a.gop_still = 0.5;
     if (trial && unset("--gop-trial")) a.gop_trial = true;
-    if (search && unset("--deblock-search")) a.deblock_search = true;
-    if (unset("--rd-intra")) a.rd_intra = true;
   }
+  // The speed gate of v0.4.0 (docs/reports/2026-11-19-try-all-candidates-plan.md, "v0.4.0 ships with one fast preset").
+  if (a.preset == "fast") {
+    if (unset("--alt")) a.alt = "";
+    if (unset("--intra64-alt")) a.intra64_alt = 0;
+  }
+  // The user's ruling of 2026-11-28 (docs/design/constraints.md's exception): on except for anime and fast.
+  if (unset("--near-opfl")) a.near_opfl = a.tune != "animation" && a.preset != "fast";
   // The real trellis re-picks luma TCQ levels without --psy-trellis's term (real_levels()), which would undo it.
   if (a.psy_trellis > 0 && unset("--real-trellis")) a.real_trellis = false;
   if (a.pass == 1 && a.stats.empty()) throw std::invalid_argument("--pass 1 needs --stats");
@@ -655,11 +805,28 @@ Args parse(int argc, char** argv) {
   return a;
 }
 
+// --profile's summary, at exit (after main()'s engines are gone, so their last GPU times are in): the run's wall seconds
+// and shown frames, set when it ends (an encode that fails prints none).
+double g_run_wall = -1;
+int g_run_frames = 0;
+celv2::CpuTotals g_run_cpu;  // taken with the wall, before the detailed lines
+bool g_run_cpu_only = false;  // --device cpu
+void print_profile_summary() {
+  if (g_run_wall >= 0) celv2::print_summary(stderr, g_run_wall, g_run_frames, g_run_cpu, gpu_times(), g_run_cpu_only);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
     const Args a = parse(argc, argv);
+    if (a.cpu_threads) celv2::set_hw_threads(a.cpu_threads);  // before any pool starts
+    if (a.profile) {  // likewise, and before any engine
+      celv2::set_profile(a.profile);
+      set_gpu_times(a.profile >= 2);
+      g_run_cpu_only = a.device == Device::Cpu;
+      std::atexit(print_profile_summary);
+    }
     if (a.below_priority) lower_process_priority();
     if (a.list_devices) {  // one "<--device value>\t<name>" line each, then nothing else
       for (const auto& [arg, name] : list_devices()) std::printf("%s\t%s\n", arg.c_str(), name.c_str());
@@ -701,6 +868,7 @@ int main(int argc, char** argv) {
     cfg.tile_rows_log2 = a.tile_rows_log2 >= 0 ? a.tile_rows_log2 : r;
     cfg.threads = a.threads;
     if (a.refs) cfg.refs = a.refs;
+    cfg.ref_slots = a.ref_slots;
     cfg.deblock_delta = a.deblock_delta;
     cfg.deblock_search = a.deblock_search;
     cfg.cdef = a.cdef;
@@ -713,6 +881,9 @@ int main(int argc, char** argv) {
     cfg.lr_uv = a.lr_uv;
     cfg.interintra = a.interintra;
     cfg.warp = a.warp;
+    cfg.opfl = a.opfl || a.near_opfl;
+    cfg.c1b = a.near_opfl ? 3 : 0;
+    cfg.refinemv = a.refinemv;
     cfg.intra_tx_part = a.intra_txp;
     cfg.cfl_rd = a.cfl_rd;
     cfg.cfl = a.cfl;
@@ -723,8 +894,17 @@ int main(int argc, char** argv) {
     cfg.rd_pass = a.rd_pass;
     cfg.rd_intra = a.rd_intra;
     cfg.rd_zero = a.rd_zero;
+    if (a.tune == "animation") cfg.uv_bit_weight = 0.14;  // chroma's bit weight by content (core/quant.h's g_uv_bit_weight)
+    // fast spends the alt trees' luma gain back from chroma (celv2-bench\fast2 uv2: every source's Y <= v0.3.0's at 120f).
+    if (a.preset == "fast") cfg.uv_bit_weight = a.tune == "animation" ? 0.185 : 0.1;
+    // fast's RD share head (plan 95092cd, R8 ruling 2: air240 0.859 and yo 0.919 of share 6), the same bytes as 6 and 8;
+    // --device vulkan2 keeps its 0; CELV2_RD_SHARE wins.
+    if (a.preset == "fast") cfg.rd_share = SeqConfig::kRdHead;
     cfg.real_trellis = a.real_trellis;
     cfg.intra64 = a.intra64;
+    cfg.intra64_inter = a.intra64_inter, cfg.intra64_alt = a.intra64_alt, cfg.alt = a.alt, cfg.rd_chroma = a.rd_chroma;
+    cfg.block128 = a.block128;
+    cfg.skip_txfm = a.skip_txfm, cfg.interp_filter = a.interp_filter, cfg.cdef_skip = a.cdef_skip;
     cfg.psy_rd = a.psy_rd, cfg.psy_trellis = a.psy_trellis, cfg.psy_lines = a.tune == "animation";
     cfg.screen = a.screen;
     cfg.validate();
@@ -736,9 +916,16 @@ int main(int argc, char** argv) {
     // -13.5 / +2.7 / -5.1 / -4.7 / +5.0 / +11.3%). Below qindex 100 they lose (30 frames live action
     // / anime: q40-100 +1.5 / +2.3%, q70-130 -0.2 / +1.4%). Choosing 4 frames where the motion is
     // fast did not help on 120 frames: it lost anime B's -8.2% for -4.9%.
-    const int bframes = cfg.refs < 2 ? 0 : a.bframes >= 0 ? a.bframes : cfg.refs >= 5 && cfg.qindex >= 100 ? (a.long_gop ? 15 : 7) : 3;
+    const int bframes = cfg.refs < 2 ? 0 : a.bframes >= 0 ? a.bframes : cfg.refs >= 5 && cfg.qindex >= 100 ? (a.short_gop ? 7 : 15) : 3;
     bool parallel_b = a.parallel_b >= 0 ? a.parallel_b != 0 : static_cast<long long>(cfg.width) * cfg.height <= 2LL * 3840 * 2160;
     bool gop_trial = a.gop_trial;
+    // W3, frames in flight (docs/superpowers/specs/2026-11-24-frame-parallel-design.md; CELV2_FIF 0 off, 1 on, 2 the
+    // last leaf first but in order): the same bytes, but off where the next mini-GOP must wait for the last one's
+    // output (--target-size's control, --target-vmaf's probes, whose length follows the read-ahead) or for all of it
+    // (--gop-trial's choice), and inert without parallel B frames. 1 holds a second pipeline a worker, as the trial.
+    int fif = std::getenv("CELV2_FIF") && *std::getenv("CELV2_FIF") ? std::atoi(std::getenv("CELV2_FIF")) : 1;
+    if (!parallel_b || gop_trial || size_control || a.target_vmaf > 0) fif = 0;
+    if (bframes < 2) fif = 0;  // no leaves to code beside the next mini-GOP: no second pipeline (the same bytes)
     // Memory: GiB a worker takes (AM 120 frames 1080p / 2160p, --refs 7, peak private bytes; the copies
     // of the encoder for parallel B frames and the GOP trial's second pipeline are most of it), each
     // further worker 0.5 GiB less (the process's own part). Decided before coding, so the same input
@@ -746,22 +933,31 @@ int main(int argc, char** argv) {
     // (2.90 / 8.18 GiB; it was 1.58 + 1.47 Mpx before the shadows shared their references); the trial's
     // terms are from before (with it the clip measured 2.92 / 8.47 GiB, but it may not have tried much).
     const double mpx = static_cast<double>(cfg.width) * cfg.height / 1e6;
+    // --ref-slots 16 (turns 15 for 7): 8 more reconstructions kept and 8 more frame buffers, 0.012 GiB a turn and Mpx
+    // (AM 1080p 49 frames, parallel B: 2.697 -> 2.886 GiB peak private, 2026-11-18); the trial's second pipeline
+    // counted as keeping its own (not measured).
     auto worker_gib = [&] {
-      return parallel_b ? (gop_trial ? 2.46 + 2.84 * mpx : 1.14 + 0.85 * mpx) : (gop_trial ? 0.96 + 1.00 * mpx : 0.83 + 0.50 * mpx);
+      const bool two = gop_trial || fif == 1;  // a second pipeline a worker
+      const double slots_gib = (cfg.turns() - cfg.refs) * 0.012 * mpx * (two ? 2 : 1);
+      return slots_gib + (parallel_b ? (two ? 2.46 + 2.84 * mpx : 1.14 + 0.85 * mpx) : (two ? 0.96 + 1.00 * mpx : 0.83 + 0.50 * mpx));
     };
     auto need_gib = [&](int w) { return worker_gib() + (w - 1) * (worker_gib() - 0.5); };
     const double limit_gib = (a.memory_limit > 0 ? a.memory_limit : installed_memory_bytes() * 0.8 / (1 << 20)) / 1024;
-    const int asked = a.workers > 0 ? a.workers : std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 16, 1, 4);
+    const int asked = a.workers > 0 ? a.workers : std::clamp(celv2::hw_threads() / 16, 1, 4);
     // With a target size, auto is one worker: the control shared by chunks came out further from the
     // target (600-frame mixed anime: 82-99%, retries in 7 of 12, up to -1.9 dB) than the one in order
     // (95.7-99.2%, no retries; docs/design/2026-10-31-target-size.md). --workers N still shares it.
     int workers = size_control && a.workers == 0 ? 1 : asked;
+    if (fif == 1 && need_gib(workers) > limit_gib) {  // W3 goes first (the same output), then as before
+      fif = 0;
+      std::fprintf(stderr, "celv2enc: frames in flight off: --memory-limit %.1f GiB (the same output)\n", limit_gib);
+    }
     while (workers > 1 && need_gib(workers) > limit_gib) workers--;
     if (workers < asked && a.workers > 0)
       std::fprintf(stderr, "celv2enc: --workers %d -> %d: about %.1f GiB each, --memory-limit %.1f GiB\n", asked, workers, worker_gib(), limit_gib);
     if (need_gib(1) > limit_gib && parallel_b && a.parallel_b < 0) {
       parallel_b = false;
-      std::fprintf(stderr, "celv2enc: --parallel-b off: --memory-limit %.1f GiB (the same output)\n", limit_gib);
+      std::fprintf(stderr, "celv2enc: --parallel-b off: --memory-limit %.1f GiB (other bytes than with it)\n", limit_gib);
     }
     if (need_gib(1) > limit_gib && gop_trial && !a.gop_trial_given) {
       gop_trial = false;
@@ -770,13 +966,17 @@ int main(int argc, char** argv) {
     if (need_gib(1) > limit_gib)
       std::fprintf(stderr, "celv2enc: warning: about %.1f GiB, over --memory-limit %.1f GiB\n", need_gib(1), limit_gib);
     if (size_control) size_control->set_workers(workers);
-    cfg.engines = workers * (gop_trial ? 2 : 1);
+    if (!parallel_b) fif = 0;
+    cfg.engines = workers * (gop_trial || fif == 1 ? 2 : 1);
+    // C17 step 2d: with --memory-limit, the RD pass's GPU slots stay within what the workers' estimate leaves of it (not
+    // in worker_gib(): they change no byte, so they must not move --workers or --gop-trial).
+    if (a.memory_limit > 0) set_rd_memory_limit(static_cast<uint64_t>(std::max(0.0, limit_gib - need_gib(workers)) * 1073741824.0));
     LoopConfig lc;
-    lc.bframes = bframes, lc.parallel_b = parallel_b, lc.psnr = a.psnr, lc.recon = !a.recon.empty() || a.target_vmaf > 0;  // --target-vmaf scores the probes' recon
+    lc.bframes = bframes, lc.parallel_b = parallel_b, lc.leaf_slot = a.leaf_slot != 0, lc.psnr = a.psnr, lc.recon = !a.recon.empty() || a.target_vmaf > 0;  // --target-vmaf scores the probes' recon
     lc.pyramid = a.pyramid, lc.deltaq = a.deltaq, lc.tplq = a.tplq, lc.paq = a.paq, lc.gop_change = a.gop_change, lc.psy_rd = a.psy_rd, lc.psy_trellis = a.psy_trellis, lc.screen = a.screen;
     lc.bq = a.bq, lc.aq = a.aq, lc.mq = a.mq, lc.kq = a.kq;
     lc.key_filter = a.key_filter, lc.key_boost = a.key_boost, lc.anchor_boost = a.anchor_boost, lc.level_step = a.level_step, lc.level_step16 = a.level_step16;
-    lc.gop_still = a.gop_still, lc.gop_trial = gop_trial;
+    lc.gop_still = a.gop_still, lc.gop_trial = gop_trial, lc.fif = fif;
     // --target-size with more than one worker: the control is shared by the chunks (SizeControl's chunk
     // calls); with one it runs per mini-GOP in order, as it always did.
     // --target-vmaf: chunks at any worker count, each at the qindex of its own probes.
@@ -786,6 +986,8 @@ int main(int argc, char** argv) {
     std::vector<std::unique_ptr<ChunkCoder>> coders;
     for (int w = 0; w < workers; w++) coders.push_back(std::make_unique<ChunkCoder>(cfg, a.device, lc));
     std::fprintf(stderr, "celv2: %s\n", coders[0]->engine_description().c_str());
+    std::fprintf(stderr, "celv2: settings: %s\n",
+                 settings_line(cfg, a.device, coders[0]->engine_description().rfind("decisions on Vulkan", 0) == 0).c_str());
     IvfWriter ivf(a.out, cfg.width, cfg.height, cfg.fps_num, cfg.fps_den);
     std::FILE* recon = a.recon.empty() ? nullptr : std::fopen(a.recon.c_str(), "wb");
     if (!a.recon.empty() && !recon) throw std::runtime_error("cannot open " + a.recon);
@@ -819,8 +1021,10 @@ int main(int argc, char** argv) {
     // --chunk-memory of frames.
     const size_t frame_bytes = static_cast<size_t>(cfg.width + 7) / 8 * 8 * ((cfg.height + 7) / 8 * 8) * 3 / 2 * (cfg.bit_depth > 8 ? 3 : 1);
     const double frames_gib = std::min(static_cast<double>(a.chunk_memory) / 1024, std::max(0.0, limit_gib - need_gib(workers)));
-    const size_t read_ahead = workers == 1 && !vmaf ? static_cast<size_t>(bframes) + 3
-                                           : std::max(static_cast<size_t>(bframes) + 3, static_cast<size_t>(frames_gib * (1 << 30) / frame_bytes));
+    // W3 holds a mini-GOP's frames while the next one is read: 2 x (bframes + 1) and the frame after them, plus the one
+    // the reader holds back.
+    const size_t least = fif == 1 ? 2 * static_cast<size_t>(bframes) + 4 : static_cast<size_t>(bframes) + 3;
+    const size_t read_ahead = workers == 1 && !vmaf ? least : std::max(least, static_cast<size_t>(frames_gib * (1 << 30) / frame_bytes));
     constexpr size_t kMinChunk = 48;
     FrameBudget budget(read_ahead);
     std::mutex chunks_mu;
@@ -974,7 +1178,7 @@ int main(int argc, char** argv) {
         } else {
           FrameBudget pb(src.size());
           FrameQueue pq(pb);
-          for (size_t j = 0; j < src.size(); j++) pq.push(ChunkFrame{*src[j], first + static_cast<int>(j), j == 0});
+          for (size_t j = 0; j < src.size(); j++) pq.push(ChunkFrame(*c.at(j)));  // its keyframes and --gop-change measure too
           pq.close();
           coder.code(pq, take);
         }
@@ -1094,7 +1298,15 @@ int main(int argc, char** argv) {
       }
     };
     std::vector<std::thread> worker_threads;
-    for (int w = 1; w < workers; w++) worker_threads.emplace_back(work, std::ref(*coders[w]));
+    // A worker that cannot start fails the run as a coder's error would: the threads already running (the reader's
+    // too) end and are joined, not destroyed joinable (std::terminate).
+    for (int w = 1; w < workers; w++) try {
+        if (w == 2 && std::getenv("CELV2_TEST_WORKER_FAULT")) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "CELV2_TEST_WORKER_FAULT");
+        worker_threads.emplace_back(work, std::ref(*coders[w]));
+      } catch (...) {
+        fail(std::current_exception());
+        break;
+      }
     work(*coders[0]);
     for (auto& t : worker_threads) t.join();
     reader_thread.join();
@@ -1118,9 +1330,11 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "speed: %d frames / %.0f s = %.1f s/frame, %.3f fps\n", n, s,
                  s / (n > 0 ? n : 1), s > 0 ? n / s : 0.0);
+    if (celv2::profiling()) g_run_cpu = celv2::cpu_totals();
     celv2::print_profile(stderr, n);
     celv2::print_rd_stats(stderr);
     celv2::print_rd_times(stderr, n);
+    g_run_wall = s, g_run_frames = n;
     if (size_control) {
       const unsigned long long size = std::filesystem::file_size(std::filesystem::u8path(a.out));
       std::fprintf(stderr, "target-size: %llu of %lld bytes\n", size, a.target_size);

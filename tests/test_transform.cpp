@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,6 +19,7 @@ extern "C" {
 #include "av2/common/quant_common.h"
 #include "av2/common/scan.h"
 }
+#include "core/lee_table.h"
 #include "core/transform.h"
 
 static void reference(const int16_t* r, int w, int h, double scale, std::vector<long>& out) {
@@ -70,8 +72,50 @@ static int cold_cache_threads_agree(const char* self) {
   return 0;
 }
 
+// lee_table.h's literals against the runtime formula transform.cpp used before them (std::cos), bit for bit: the table
+// changed nothing on this PC.
+static int lee_table_is_the_formula() {
+  const double pi = 3.14159265358979323846;
+  for (int log2 = 0; log2 < 7; log2++)
+    for (int i = 0; i < 32; i++) {
+      const int sz = 1 << log2;
+      const float want = log2 > 0 && i < sz / 2 ? static_cast<float>(0.5 / std::cos(pi * (2 * i + 1) / (2.0 * sz))) : 0.0f;
+      uint32_t a, b;
+      std::memcpy(&a, &kLeeTable[log2][i], 4);
+      std::memcpy(&b, &want, 4);
+      if (a != b) std::fprintf(stderr, "kLeeTable[%d][%d]: %08x, the formula %08x\n", log2, i, a, b);
+      CHECK_EQ(a, b);
+    }
+  return 0;
+}
+
+// Levels past int16 (2026-11-26 external review, item 3): a 64x64 transform's DC of a 10-bit residual of 1023
+// (1023 x 64 x 2), at coded qindex 1 (the lowest), 14 (--qindex 1 at 10 bits, 49, less --paq's 35) and 40: TCQ's level
+// and its dequantization keep their sign and size (tcq_levels() read the level back as int16: -31744 for 33792), and the
+// plain quantizer's cost-only path prices the same level as quantize().
+static int levels_past_int16() {
+  for (const int qi : {1, 14, 40}) {
+    tran_low_t coeff[1024] = {}, q[1024], dq[1024];
+    coeff[0] = 1023 * 64 * 2;
+    const double step = av2_dc_quant_QTX(qi, 0, 0, kQDepth) / static_cast<double>(1 << (QUANT_TABLE_BITS + av2_get_tx_scale(TX_64X64)));
+    CHECK(coeff[0] / step > 32767);
+    CHECK_EQ(quantize(coeff, q, dq, TX_64X64, qi, 0, DCT_DCT, nullptr, true, 10), 1);
+    std::printf("qindex %d: TCQ level %d (%.1f steps), dequantized %d of %d\n", qi, q[0], coeff[0] / step, dq[0], coeff[0]);
+    CHECK(q[0] > 32767);
+    CHECK(std::abs(dq[0] - coeff[0]) <= step);
+    double cost = 0;
+    CHECK_EQ(quantize(coeff, q, dq, TX_64X64, qi, 0, DCT_DCT, &cost, false, 10), 1);
+    CHECK(q[0] > 32767);
+    const double only = quantize_cost(coeff, TX_64X64, qi, DCT_DCT, nullptr, false);
+    CHECK(std::abs(only - cost) <= 1e-9 * std::max(1.0, cost));
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--race-child") return race_child();
+  CHECK_EQ(levels_past_int16(), 0);
+  CHECK_EQ(lee_table_is_the_formula(), 0);
   CHECK_EQ(cold_cache_threads_agree(argv[0]), 0);
   uint32_t seed = 12345;
   auto rnd = [&seed]() {

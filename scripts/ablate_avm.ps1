@@ -69,8 +69,8 @@ if (-not $Variant) {
   $procs = foreach ($v in $variants.Keys) {
     foreach ($q in $Qs) {
       Start-Process powershell -PassThru -NoNewWindow -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        "`"$PSCommandPath`"", '-Input', "`"$Source`"", '-Frames', $Frames, '-Clip', $Clip, '-Work',
-        "`"$Work`"", '-CelV2', "`"$CelV2`"", '-Avmenc', "`"$Avmenc`"", '-IntMv', $IntMv, '-Variant', $v, '-Q', $q) -RedirectStandardError "$rows\${v}_q$q.err"
+        "`"$PSCommandPath`"", '-Input', "`"$Source`"", '-Frames', $Frames, '-Clip', "`"$Clip`"", '-Work',
+        "`"$Work`"", '-AvmBin', "`"$($bin.TrimEnd('\'))`"", '-CelV2', "`"$CelV2`"", '-Avmenc', "`"$Avmenc`"", '-IntMv', $IntMv, '-Variant', $v, '-Q', $q) -RedirectStandardError "$rows\${v}_q$q.err"
     }
   }
   $procs | Wait-Process

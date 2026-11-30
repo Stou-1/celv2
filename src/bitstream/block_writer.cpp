@@ -6,11 +6,13 @@
 
 #include "core/profile.h"
 #include "core/warp_fit.h"
+#include "gpu/inter_common.h"
 #ifdef CELV2_ORACLE
 #include "oracle.h"
 #endif
 
 #include <algorithm>
+#include <cassert>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -213,13 +215,7 @@ WarpedMotionParams warp_delta_model(const AV2_COMMON* cm, const MB_MODE_INFO* mb
 }
 }  // namespace
 
-// Bits of an MV difference component in 1/8 pels at quarter-pel precision (celv2::mvd_bits).
-static int mvd_comp_bits(int d) {
-  d = std::abs(d) / 2;
-  int b = 1;
-  for (; d; d >>= 1) b += 2;
-  return b;
-}
+using celv2::mvd_comp_bits;  // gpu/inter_common.h
 
 // The weight of a mode bit in BlockWriter::RdCost's units (squared quantizer steps, as TCQ weighs a
 // level bit): the inter mode checks compare residual quantization costs plus this per bit.
@@ -247,38 +243,49 @@ double BlockWriter::luma_mode_bits(int mode_idx, int ctx) const {
 }
 
 // The 13 modes at angle delta 0, then the other deltas of the best directional mode.
-int BlockWriter::search_luma_mode(int ctx) {
+int BlockWriter::search_luma_mode(int ctx, int only) {
   MB_MODE_INFO* const mbmi = xd_->mi[0];
   int index_of[LUMA_MODE_COUNT];
   for (int i = 0; i < LUMA_MODE_COUNT; i++) index_of[mbmi->y_intra_mode_list[i]] = i;
   double best_cost = 1e300;
   int best = 0, best_dir = -1;
   double best_dir_cost = 1e300;
-  std::vector<std::pair<double, int>> tried;  // SATD cost, joint mode
+  // SATD cost, joint mode; at most the 13 at delta 0 and the best direction's other deltas.
+  constexpr int kMaxTried = NON_DIRECTIONAL_MODES_COUNT + 8 + 2 * MAX_ANGLE_DELTA;
+  std::pair<double, int> tried[kMaxTried];
+  int n_tried = 0;
   auto consider = [&](int joint) {
     const double c = static_cast<double>(intra_cost_(joint)) * 256 + lambda_q8_ * luma_mode_bits(index_of[joint], ctx);
     if (c < best_cost) best_cost = c, best = joint;
-    tried.emplace_back(c, joint);
+    assert(n_tried < kMaxTried);
+    tried[n_tried++] = {c, joint};
     return c;
   };
-  for (int j = 0; j < NON_DIRECTIONAL_MODES_COUNT; j++) consider(j);
-  for (int k = 0; k < 8; k++) {
+  if (only >= NON_DIRECTIONAL_MODES_COUNT) {
+    best_dir = (only - NON_DIRECTIONAL_MODES_COUNT) / TOTAL_ANGLE_DELTA_COUNT;
+    consider(only);
+  } else if (only >= 0) {
+    consider(only);
+  }
+  for (int j = 0; only < 0 && j < NON_DIRECTIONAL_MODES_COUNT; j++) consider(j);
+  for (int k = 0; only < 0 && k < 8; k++) {
     const int joint = NON_DIRECTIONAL_MODES_COUNT + k * TOTAL_ANGLE_DELTA_COUNT + MAX_ANGLE_DELTA;
     const double c = consider(joint);
     if (c < best_dir_cost) best_dir_cost = c, best_dir = k;
   }
-  for (int delta = -MAX_ANGLE_DELTA; delta <= MAX_ANGLE_DELTA; delta++)
+  for (int delta = -MAX_ANGLE_DELTA; best_dir >= 0 && delta <= MAX_ANGLE_DELTA; delta++)
     if (delta) consider(NON_DIRECTIONAL_MODES_COUNT + best_dir * TOTAL_ANGLE_DELTA_COUNT + MAX_ANGLE_DELTA + delta);
   rd_mrl_ = rd_multi_ = 0;
   if (!intra_rd_) return best;
-  std::sort(tried.begin(), tried.end());
+  n_tried = std::min(n_tried, kMaxTried);  // a no-op (at most 19 fill 19): bounds gcc's -Warray-bounds in std::sort
+  std::sort(tried, tried + n_tried);
   const AV2_COMMON* const cm = st_.cm();
   FRAME_CONTEXT* const ec_ctx = xd_->tile_ctx;
   const avm_cdf_prob* const line_cdf = ec_ctx->mrl_index_cdf[get_mrl_index_ctx(xd_->neighbors[0], xd_->neighbors[1])];
   const avm_cdf_prob* const multi_cdf =
       ec_ctx->multi_line_mrl_cdf[get_multi_line_mrl_index_ctx(xd_->neighbors[0], xd_->neighbors[1])];
   double least = 1e300;
-  for (size_t i = 0; i < std::min(tried.size(), static_cast<size_t>(kRdModes)); i++) {
+  for (int i = 0; i < std::min(n_tried, kRdModes); i++) {
     const int joint = tried[i].second;
     av2_set_y_mode_and_delta_angle(joint, mbmi);
     const bool lines = cm->seq_params.enable_mrls && av2_is_directional_mode(mbmi->mode);
@@ -503,9 +510,14 @@ void BlockWriter::cdef_index() {
   MACROBLOCKD* const xd = xd_;
   if (!cm->seq_params.enable_cdef || cm->features.coded_lossless) return;
   const int sb_mask = cm->mib_size - 1;
+  if (cm->seq_params.enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_ADAPTIVE)  // --cdef-skip 2: placed at replay
+    return w_->cdef(xd->mi_row, xd->mi_col, xd->mi[0]->skip_txfm[0] ? 2 : 1);
   if (!(xd->mi_row & sb_mask) && !(xd->mi_col & sb_mask)) av2_zero(xd->cdef_transmitted);
   const int index = av2_get_cdef_transmitted_index(xd->mi_row, xd->mi_col);
-  if (xd->cdef_transmitted[index] || xd->mi[0]->skip_txfm[0]) return;
+  // read_cdef(): a skip_txfm block reads no index unless CDEF filters such blocks (--cdef-skip 1: always on, no frame flag)
+  if (xd->cdef_transmitted[index] ||
+      (xd->mi[0]->skip_txfm[0] && cm->seq_params.enable_cdef_on_skip_txfm != CDEF_ON_SKIP_TXFM_ALWAYS_ON))
+    return;
   w_->cdef(xd->mi_row, xd->mi_col);
   xd->cdef_transmitted[index] = true;
 }
@@ -572,7 +584,10 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
 #ifdef CELV2_ORACLE
     const int joint = d.imp ? d.imp->joint : intra_cost_ ? search_luma_mode(context) : joint_y_mode(d.intra);
 #else
-    const int joint = intra_cost_ ? search_luma_mode(context) : joint_y_mode(d.intra);
+    // A block above 64 (a 128 block): the decision's mode, its deltas and lines searched (the coder's search sees its
+    // first 64x64 alone).
+    const bool big = block_size_wide[bsize] > 64 || block_size_high[bsize] > 64;
+    const int joint = intra_cost_ ? search_luma_mode(context, big ? joint_y_mode(d.intra) : -1) : joint_y_mode(d.intra);
 #endif
     int mode_idx = -1;
     for (int i = 0; i < LUMA_MODE_COUNT; i++)
@@ -645,6 +660,9 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
       const bool mh_ok = is_mhccp_allowed(cm, xd) != MHCCP_DISALLOWED;
       // The CfL/MHCCP switch: coded where MHCCP is allowed and the sequence enables CfL.
       const bool mh_switch = mh_ok && cm->seq_params.enable_cfl_intra;
+      // shortcut: no CfL / MHCCP searched in a block above 64 (a 128 block): the decoder predicts its chroma after the last
+      // 64x64 unit's luma, the coder codes it after the first. Lift once the coder reconstructs the luma first.
+      const bool fits64 = block_size_wide[bsize] <= 64 && block_size_high[bsize] <= 64;
       avm_cdf_prob* const mh_dir_cdf = ec_ctx->filter_dir_cdf[size_group_lookup[bsize]];
       get_uv_intra_mode_set(mbmi);
       // The luma mode's chroma counterpart (the enums share their first 13 values).
@@ -674,20 +692,23 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
         int cfl_idx, mh_dir;
         double bits;
       };
-      std::vector<Cand> shortlist;
+      constexpr int kMaxShort = UV_INTRA_MODES - 1 + 2;  // the modes, CfL, MHCCP's best
+      Cand shortlist[kMaxShort];
+      int n_short = 0;
       if (intra_cost_ && uv_cost_) {
         double best = 1e300;
         for (int i = 0; i < UV_INTRA_MODES - 1; i++) {
           const UV_PREDICTION_MODE m = static_cast<UV_PREDICTION_MODE>(mbmi->uv_intra_mode_list[i]);
           const double c = static_cast<double>(uv_cost_(m)) * 256 + lambda_q8_ * uv_bits(i);
           if (c < best) best = c, uv = m;
-          if (uv_rd_) shortlist.push_back(Cand{c, m, CFL_EXPLICIT, 0, uv_bits(i)});
+          if (uv_rd_) shortlist[n_short++] = Cand{c, m, CFL_EXPLICIT, 0, uv_bits(i)};
         }
         if (uv_rd_) {
-          std::sort(shortlist.begin(), shortlist.end(), [](const Cand& a, const Cand& b) { return a.c < b.c; });
-          if (shortlist.size() > 4) shortlist.resize(4);
+          n_short = std::min(n_short, kMaxShort);  // a no-op (at most 13 here, 15 slots): bounds gcc's -Warray-bounds in std::sort
+          std::sort(shortlist, shortlist + n_short, [](const Cand& a, const Cand& b) { return a.c < b.c; });
+          n_short = std::min(n_short, 4);
         }
-        if (cfl_ok) {
+        if (cfl_ok && fits64) {
           mbmi->cfl_idx = CFL_DERIVED_ALPHA;
           // The estimate predicts from the source luma (UvCost), better than the reconstruction it
           // will be: x1.2 its SATD (33 frames 1080p q100-190, YUV 6:1:1 BD-rate AM / live action / AIR:
@@ -697,11 +718,11 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
                               symbol_bits(ec_ctx->cfl_index_cdf, CFL_DERIVED_ALPHA);
           const double c = kc * static_cast<double>(uv_cost_(UV_CFL_PRED)) * 256 + lambda_q8_ * bits;
           if (c < best) best = c, uv = UV_CFL_PRED, cfl_idx = CFL_DERIVED_ALPHA;
-          if (uv_rd_) shortlist.push_back(Cand{c, UV_CFL_PRED, CFL_DERIVED_ALPHA, 0, bits});
+          if (uv_rd_) shortlist[n_short++] = Cand{c, UV_CFL_PRED, CFL_DERIVED_ALPHA, 0, bits};
         }
         Cand mh_best{1e300, UV_CFL_PRED, CFL_MULTI_PARAM, 0, 0};
         // MHCCP's filter, from the same source-luma estimate as CfL's, x1.2 likewise.
-        for (int dir = 0; mh_ok && dir < MHCCP_MODE_NUM; dir++) {
+        for (int dir = 0; mh_ok && fits64 && dir < MHCCP_MODE_NUM; dir++) {
           mbmi->cfl_idx = CFL_MULTI_PARAM;
           mbmi->mh_dir = static_cast<uint8_t>(dir);
           const double kc = cfl_factor_;
@@ -711,30 +732,32 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
           if (c < best) best = c, uv = UV_CFL_PRED, cfl_idx = CFL_MULTI_PARAM, mh_dir = dir;
           if (c < mh_best.c) mh_best = Cand{c, UV_CFL_PRED, CFL_MULTI_PARAM, dir, bits};
         }
-        if (uv_rd_ && mh_best.c < 1e300) shortlist.push_back(mh_best);
+        if (uv_rd_ && mh_best.c < 1e300) shortlist[n_short++] = mh_best;
         if (uv_rd_) {  // the shortlist by quantized cost (mbmi's CfL type set for each)
           double least = 1e300;
-          for (const Cand& k : shortlist) {
+          for (int s = 0; s < n_short; s++) {
+            const Cand& k = shortlist[s];
             mbmi->cfl_idx = static_cast<uint8_t>(k.cfl_idx), mbmi->mh_dir = static_cast<uint8_t>(k.mh_dir);
             const double j = uv_rd_(k.m) + kRdBitWeight * k.bits;
             if (j < least) least = j, uv = k.m, cfl_idx = k.m == UV_CFL_PRED ? k.cfl_idx : CFL_DERIVED_ALPHA, mh_dir = k.mh_dir;
           }
           // The signalled alpha: each plane's derived alpha (in eighths, q3 << CFL_ADD_BITS_ALPHA)
           // rounded, and one step either side, U and V together.
-          if (cfl_ok) {
+          if (cfl_ok && fits64) {
             mbmi->cfl_idx = CFL_DERIVED_ALPHA;
             uv_rd_(UV_CFL_PRED);  // sets cfl_implicit_alpha
             auto eighths = [](int a) { return std::clamp(static_cast<int>(std::lround(a / static_cast<double>(1 << CFL_ADD_BITS_ALPHA))), -CFL_ALPHABET_SIZE, CFL_ALPHABET_SIZE); };
             const int cu = eighths(mbmi->cfl_implicit_alpha[0]), cv = eighths(mbmi->cfl_implicit_alpha[1]);
             const double head = symbol_bits(cfl_cdf, 1) + (mh_switch ? symbol_bits(ec_ctx->cfl_mhccp_cdf, 0) : 0) +
                                 symbol_bits(ec_ctx->cfl_index_cdf, CFL_EXPLICIT);
-            std::vector<std::pair<int, int>> tried;  // the clamp can repeat a pair
+            std::pair<int, int> tried[9];  // the clamp can repeat a pair
+            int n_tried = 0;
             for (int du = -1; du <= 1; du++)
               for (int dv = -1; dv <= 1; dv++) {
                 const int au = std::clamp(cu + du, -CFL_ALPHABET_SIZE, CFL_ALPHABET_SIZE);
                 const int av = std::clamp(cv + dv, -CFL_ALPHABET_SIZE, CFL_ALPHABET_SIZE);
-                if ((!au && !av) || std::find(tried.begin(), tried.end(), std::pair{au, av}) != tried.end()) continue;
-                tried.emplace_back(au, av);
+                if ((!au && !av) || std::find(tried, tried + n_tried, std::pair{au, av}) != tried + n_tried) continue;
+                tried[n_tried++] = {au, av};
                 const int su = au == 0 ? CFL_SIGN_ZERO : au < 0 ? CFL_SIGN_NEG : CFL_SIGN_POS;
                 const int sv = av == 0 ? CFL_SIGN_ZERO : av < 0 ? CFL_SIGN_NEG : CFL_SIGN_POS;
                 const int js = su * CFL_SIGNS + sv - 1;
@@ -815,6 +838,7 @@ void BlockWriter::inter_frame_mode_info(const BlockDecision& d) {
 #ifdef CELV2_ORACLE
   imp_ = d.imp;
 #endif
+  last_opfl_ = -1;
   mbmi->mv[0].as_int = 0;
   mbmi->mv[1].as_int = 0;
   xd->submi[0]->mv[0].as_int = xd->submi[0]->mv[1].as_int = 0;
@@ -848,7 +872,7 @@ void BlockWriter::inter_frame_mode_info(const BlockDecision& d) {
       if (d.imp->skip_mode && (skip_idx = choose_skip_mode(d)) < 0) celv2::oracle::count(celv2::oracle::kSkipLost, block_area());
     } else
 #endif
-    if (d.inter && rd_cost_) skip_idx = choose_skip_mode(d);
+    if (d.inter && rd_cost_ && !offer_) skip_idx = choose_skip_mode(d);  // X_C1B's offer is not skip mode
     w_->symbol(skip_idx >= 0, ec_ctx->skip_mode_cdfs[av2_get_skip_mode_context(xd)], 2);
   }
   mbmi->skip_mode = skip_idx >= 0;
@@ -872,12 +896,14 @@ void BlockWriter::inter_frame_mode_info(const BlockDecision& d) {
   if (!inter && d.inter) dd = BlockDecision{d.w4, d.h4, false, IntraMode::DC, 0, 0};
   const bool force_near = inter && !d.inter;
 #ifdef CELV2_ORACLE
-  const int skip_txfm = inter && d.imp && d.imp->skip_txfm && celv2::oracle::level() >= 5;
+  const int skip_txfm = inter && (skip_txfm_ || (d.imp && d.imp->skip_txfm && celv2::oracle::level() >= 5));
 #else
-  constexpr int skip_txfm = 0;
+  const int skip_txfm = inter && skip_txfm_;
 #endif
   if (inter || ibc_.on) {
-    // read_skip_txfm(): celv2 always codes the residual (all-zero blocks via the txb skip flags).
+    // read_skip_txfm(): 1 where TileCoder::code_block() codes the block with no residual (--skip-txfm).
+    const avm_cdf_prob* const c = ec_ctx->skip_txfm_cdfs[av2_get_skip_txfm_context(xd)];
+    skip_txfm_bits_ = std::log2(std::max(1, CDF_PROB_TOP - c[0]) / static_cast<double>(std::max(1, c[0] - c[1])));  // SymbolLog::add_bits()'s
     w_->symbol(skip_txfm, ec_ctx->skip_txfm_cdfs[av2_get_skip_txfm_context(xd)], 2);
   }
   mbmi->skip_txfm[xd->tree_type == CHROMA_PART] = skip_txfm;
@@ -891,6 +917,7 @@ void BlockWriter::inter_frame_mode_info(const BlockDecision& d) {
   const int seg_qindex = av2_get_qindex(&cm->seg, mbmi->segment_id, xd->current_base_qindex,
                                         cm->seq_params.bit_depth);
   get_qindex_with_offsets(cm, seg_qindex, mbmi->final_qindex_dc, mbmi->final_qindex_ac);
+  if (mvs_out_ && xd->tree_type != CHROMA_PART) write_stacks();
   if (inter) {
     inter_block_mode_info(dd, force_near, skip_idx);
     // av2_read_mode_info()
@@ -920,6 +947,43 @@ void BlockWriter::inter_frame_mode_info(const BlockDecision& d) {
   mbmi->motion_mode = SIMPLE_TRANSLATION;
   intra_modes(dd);
   if (cm->seq_params.enable_refmvbank) decide_rmb_unit_update_count(cm, xd, mbmi);  // av2_read_mode_info()
+}
+
+void BlockWriter::write_stacks() {
+  const AV2_COMMON* const cm = st_.cm();
+  MACROBLOCKD* const xd = xd_;
+  MB_MODE_INFO* const mbmi = xd->mi[0];
+  const BLOCK_SIZE bsize = mbmi->sb_type[PLANE_TYPE_Y];
+  celv2::mvs::Out& o = *mvs_out_;
+  // The cells the block covers; a 4x4 / 8x4 / 4x8 block the cell of its top left.
+  const int x0 = xd->mi_col * MI_SIZE / 8, y0 = xd->mi_row * MI_SIZE / 8;
+  const int x1 = std::min(o.cols, std::max(x0 + 1, (xd->mi_col + mi_size_wide[bsize]) * MI_SIZE / 8));
+  const int y1 = std::min(o.rows, std::max(y0 + 1, (xd->mi_row + mi_size_high[bsize]) * MI_SIZE / 8));
+  if (x0 >= x1 || y0 >= y1) return;
+  // The state av2_find_mv_refs() reads, as the single-reference NEWMV path has it; restored after.
+  const PREDICTION_MODE mode = mbmi->mode;
+  const MV_REFERENCE_FRAME rf[2] = {mbmi->ref_frame[0], mbmi->ref_frame[1]};
+  const uint8_t skip_mode = mbmi->skip_mode, ibc[2] = {mbmi->use_intrabc[0], mbmi->use_intrabc[1]};
+  mbmi->mode = NEWMV, mbmi->skip_mode = 0, mbmi->use_intrabc[0] = mbmi->use_intrabc[1] = 0;
+  mbmi->ref_frame[1] = NONE_FRAME;
+  uint8_t count[MODE_CTX_REF_FRAMES] = {};
+  static thread_local CANDIDATE_MV stack[MODE_CTX_REF_FRAMES][MAX_REF_MV_STACK_SIZE];
+  static thread_local uint16_t weight[MODE_CTX_REF_FRAMES][MAX_REF_MV_STACK_SIZE];
+  static thread_local int_mv ref_mvs[MODE_CTX_REF_FRAMES][MAX_MV_REF_CANDIDATES];
+  int16_t mvs[INTER_REFS_PER_FRAME * celv2::mvs::kMaxMvs * 2];
+  for (int r = 0; r < o.nref; r++) {
+    mbmi->ref_frame[0] = static_cast<MV_REFERENCE_FRAME>(r);
+    av2_find_mv_refs(cm, xd, mbmi, static_cast<MV_REFERENCE_FRAME>(r), count, stack, weight, ref_mvs, nullptr, nullptr, 0,
+                     nullptr);
+    for (int i = 0; i < o.nmv; i++) {
+      const MV m = stack[r][i].this_mv.as_mv;
+      mvs[(r * o.nmv + i) * 2] = mvs_last_[r][i][0] = m.row;
+      mvs[(r * o.nmv + i) * 2 + 1] = mvs_last_[r][i][1] = m.col;
+    }
+  }
+  mbmi->mode = mode, mbmi->skip_mode = skip_mode, mbmi->use_intrabc[0] = ibc[0], mbmi->use_intrabc[1] = ibc[1];
+  mbmi->ref_frame[0] = rf[0], mbmi->ref_frame[1] = rf[1];
+  o.add(x0, y0, x1, y1, mvs);
 }
 
 void BlockWriter::pre_txb(int plane, TX_SIZE tx_size) {
@@ -1264,6 +1328,8 @@ int BlockWriter::coeffs(int plane, int blk_row, int blk_col, TX_SIZE tx_size,
               mbmi->fsc_mode[xd->tree_type == CHROMA_PART] && cm->seq_params.enable_fsc);
   // av2_read_sig_txtype()
   const int all_zero = eob == 0;
+  coded_txbs_ += !all_zero;
+  coded_uv_txbs_ += !all_zero && plane;
   const TX_SIZE txs_ctx = get_txsize_entropy_ctx(tx_size);
   int txb_skip_ctx = txb_ctx.txb_skip_ctx;
   if (plane == AVM_PLANE_Y || plane == AVM_PLANE_U) {
@@ -1566,6 +1632,220 @@ void BlockWriter::compound_ref(int r0, int r1) {
   if (got[0] != r0 || got[1] != r1) throw std::runtime_error("compound reference pair not codable");
 }
 
+int BlockWriter::c1b_candidates(const AV2_COMMON* ocm, C1bPair* pairs, int npairs, C1bCand* out, int max) {
+  AV2_COMMON* const cm = st_.cm();
+  MACROBLOCKD* const xd = xd_;
+  MB_MODE_INFO* const mbmi = xd->mi[0];
+  FRAME_CONTEXT* const fc = xd->tile_ctx;
+  const BLOCK_SIZE bsize = mbmi->sb_type[PLANE_TYPE_Y];
+  for (int p = 0; p < npairs; p++) pairs[p].ok = pairs[p].lists = pairs[p].stack = false;
+  if (!is_comp_ref_allowed(bsize) || cm->current_frame.reference_mode != REFERENCE_MODE_SELECT ||
+      mbmi->region_type == INTRA_REGION)
+    return 0;
+  // inter_frame_mode_info()'s and inter_block_mode_info()'s resets, for a compound block.
+  mbmi->mv[0].as_int = mbmi->mv[1].as_int = 0;
+  set_default_max_mv_precision(mbmi, xd->sbi->sb_mv_precision);
+  set_mv_precision(mbmi, mbmi->max_mv_precision);
+  set_default_precision_set(cm, mbmi, bsize);
+  set_most_probable_mv_precision(cm, mbmi, bsize);
+  mbmi->bawp_flag[0] = mbmi->bawp_flag[1] = 0;
+  mbmi->refinemv_flag = 0;
+  mbmi->segment_id = 0;
+  mbmi->skip_mode = 0;
+  mbmi->fsc_mode[0] = mbmi->fsc_mode[1] = 0;
+  mbmi->cwp_idx = CWP_EQUAL;
+  mbmi->warp_ref_idx = 0;
+  mbmi->max_num_warp_candidates = 0;
+  mbmi->warpmv_with_mvd_flag = 0;
+  mbmi->use_intrabc[0] = mbmi->use_intrabc[1] = 0;
+  mbmi->use_intra_dip = 0;
+  mbmi->morph_pred = 0;
+  mbmi->uv_mode = UV_DC_PRED;
+  mbmi->palette_mode_info.palette_size[0] = mbmi->palette_mode_info.palette_size[1] = 0;
+  mbmi->num_proj_ref[0] = mbmi->num_proj_ref[1] = 0;
+  mbmi->wm_params[0].invalid = mbmi->wm_params[1].invalid = 1;
+  mbmi->interp_fltr = cm->features.interp_filter;
+  mbmi->motion_mode = SIMPLE_TRANSLATION;
+  mbmi->jmvd_scale_mode = 0;
+  mbmi->use_amvd = 0;
+  mbmi->comp_group_idx = 0;
+  mbmi->interinter_comp.type = COMPOUND_AVERAGE;
+  mbmi->ref_mv_idx[0] = mbmi->ref_mv_idx[1] = 0;
+  // skip_mode 0, is_inter 1 (where coded), skip_txfm 1, comp 1.
+  double head = 0;
+  if (is_skip_mode_allowed(cm, xd)) head += symbol_bits(fc->skip_mode_cdfs[av2_get_skip_mode_context(xd)], 0);
+  if (!(mbmi->tree_type == SHARED_PART && mbmi->region_type == MIXED_INTER_INTRA_REGION && mbmi->chroma_ref_info.offset_started))
+    head += symbol_bits(fc->intra_inter_cdf[av2_get_intra_inter_context(xd)], 1);
+  head += symbol_bits(fc->skip_txfm_cdfs[av2_get_skip_txfm_context(xd)], 1);
+  av2_collect_neighbors_ref_counts(xd);
+  head += symbol_bits(fc->comp_inter_cdf[av2_get_reference_mode_context(cm, xd)], 1);
+  static thread_local CANDIDATE_MV stack[MODE_CTX_REF_FRAMES][MAX_REF_MV_STACK_SIZE];
+  static thread_local uint16_t weight[MODE_CTX_REF_FRAMES][MAX_REF_MV_STACK_SIZE];
+  static thread_local int_mv ref_mvs[MODE_CTX_REF_FRAMES][MAX_MV_REF_CANDIDATES];
+  uint8_t count[MODE_CTX_REF_FRAMES] = {};
+  const int reach = cm->features.max_drl_bits + 1;
+  auto gm = [&](int r) {
+    return get_warp_motion_vector(xd, &cm->global_motion[r], cm->features.fr_mv_precision, bsize, xd->mi_col, xd->mi_row).as_mv;
+  };
+  auto filler = [](MV m, MV g) { return (m.row == g.row && m.col == g.col) || (m.row == 0 && m.col == 0); };
+  int n = 0;
+  for (int p = 0; p < npairs; p++) {
+    C1bPair& q = pairs[p];
+    if (!compound_codable(q.r0, q.r1)) continue;
+    // read_compound_ref()'s bits (compound_ref()'s walk)
+    const RefFramesInfo* const info = &cm->ref_frames_info;
+    const int n_refs = info->num_total_refs;
+    MV_REFERENCE_FRAME got[2] = {NONE_FRAME, NONE_FRAME};
+    int n_bits = 0;
+    double bits = head;
+    for (int i = 0; i < n_refs + n_bits - 2 && n_bits < 2; i++) {
+      const int bit_type = n_bits == 0 ? -1 : av2_get_compound_ref_bit_type(info, got[0], i);
+      const bool implicit = n_bits == 0 && (i >= RANKED_REF0_TO_PRUNE - 1 || i >= n_refs - 2);
+      const int bit = i == (n_bits == 0 ? q.r0 : q.r1);
+      if (!implicit) bits += symbol_bits(av2_get_pred_cdf_compound_ref(xd, i, n_bits, bit_type, n_refs), bit);
+      if (bit) got[n_bits++] = static_cast<MV_REFERENCE_FRAME>(i);
+    }
+    mbmi->ref_frame[0] = static_cast<MV_REFERENCE_FRAME>(q.r0);
+    mbmi->ref_frame[1] = static_cast<MV_REFERENCE_FRAME>(q.r1);
+    const MV_REFERENCE_FRAME rf = av2_ref_frame_type(mbmi->ref_frame);
+    int16_t mode_ctx[MODE_CTX_REF_FRAMES];
+    av2_find_mode_ctx(cm, xd, mode_ctx, rf);
+    // NEAR_NEARMV: a DRL index per reference, each into that reference's own list.
+    mbmi->mode = NEAR_NEARMV;
+    av2_find_mv_refs(cm, xd, mbmi, rf, count, stack, weight, ref_mvs, nullptr, nullptr, 0, nullptr);
+    bool real[2] = {false, false};
+    for (int r = 0; r < 2; r++) {
+      const int f = r ? q.r1 : q.r0;
+      const MV g = gm(f);
+      for (int i = 0; i < std::min<int>(count[f], reach); i++) real[r] |= !filler(stack[f][i].this_mv.as_mv, g);
+    }
+    q.lists = real[0] && real[1];
+    // NEAR_NEARMV_OPTFLOW (read_inter_compound_mode() then use_optflow): one DRL index into the pair's stack.
+    const int16_t mctx = av2_mode_context_analyzer(mode_ctx, mbmi->ref_frame);
+    bits += symbol_bits(fc->inter_compound_mode_is_joint_cdf[get_inter_compound_mode_is_joint_context(cm, mbmi)], 0);
+    bits += symbol_bits(fc->inter_compound_mode_non_joint_type_cdf[mctx], INTER_COMPOUND_OFFSET(NEAR_NEARMV));
+    // Cell P (ocm's optical flow not switchable): NEAR_NEARMV itself, a DRL index into each reference's list.
+    const bool plain = ocm->features.opfl_refine_type != REFINE_SWITCHABLE;
+    if (!plain) {
+      mbmi->mode = NEAR_NEARMV_OPTFLOW;
+      if (!opfl_allowed_cur_refs_bsize(ocm, xd, mbmi) || !is_translational_refinement_allowed(ocm, bsize, xd, NEAR_NEARMV_OPTFLOW))
+        continue;
+      bits += symbol_bits(fc->use_optflow_cdf[get_optflow_context(NEAR_NEARMV_OPTFLOW)], 1);
+      av2_find_mv_refs(cm, xd, mbmi, rf, count, stack, weight, ref_mvs, nullptr, nullptr, 0, nullptr);
+    }
+    q.ok = true;
+    const MV g0 = gm(q.r0), g1 = gm(q.r1);
+    for (int i = 0; i < std::min<int>(count[rf], reach); i++) {
+      const MV a0 = stack[rf][i].this_mv.as_mv, b0 = stack[rf][i].comp_mv.as_mv;
+      q.stack |= !(a0.row == g0.row && a0.col == g0.col && b0.row == g1.row && b0.col == g1.col) &&
+                 !(a0.row == 0 && a0.col == 0 && b0.row == 0 && b0.col == 0);
+    }
+    // read_refinemv_flag(): the default, or both where it is switchable (--refinemv).
+    mbmi->ref_mv_idx[0] = mbmi->ref_mv_idx[1] = 0;
+    const bool sw = switchable_refinemv_flag(ocm, mbmi);
+    const int def = get_default_refinemv_flag(ocm, mbmi);
+    const avm_cdf_prob* const rcdf = fc->refinemv_flag_cdf[av2_get_refinemv_context(ocm, xd, bsize)];
+    const int16_t pristine = av2_mode_context_pristine(mode_ctx, mbmi->ref_frame);
+    auto drl_bits = [&](int i) {
+      double drl = 0;
+      for (int j = 0; j < cm->features.max_drl_bits; j++) {
+        drl += symbol_bits(av2_get_drl_cdf(mbmi, fc, pristine, j), i > j);
+        if (i <= j) break;
+      }
+      return drl;
+    };
+    auto push = [&](int i0, int i1, MV a, MV b, double drl) {
+      mv_clamp_to_integer(&a);
+      mv_clamp_to_integer(&b);
+      bool repeat = false;  // an earlier index with the same pair costs fewer bits
+      for (int k = n - 1; k >= 0 && out[k].pair == p && !repeat; k--)
+        repeat = out[k].mv[0].row == a.row && out[k].mv[0].col == a.col && out[k].mv[1].row == b.row && out[k].mv[1].col == b.col;
+      for (int f = sw ? 0 : def; f <= (sw ? 1 : def) && !repeat && n < max; f++) {
+        out[n].pair = p, out[n].drl = i0, out[n].drl1 = i1, out[n].refine = f, out[n].opfl = !plain;
+        out[n].mv[0] = a, out[n].mv[1] = b, out[n].bits = bits + drl + (sw ? symbol_bits(rcdf, f) : 0);
+        n++;
+      }
+    };
+    if (!plain) {
+      for (int i = 0; i < std::min<int>(count[rf], reach); i++)
+        push(i, 0, stack[rf][i].this_mv.as_mv, stack[rf][i].comp_mv.as_mv, drl_bits(i));
+    } else {
+      // shortcut: P's index into each list stops at 2 (9 MV pairs a reference pair, for CPU); widen if P is carried.
+      const int preach = std::min(reach, 3);
+      for (int i0 = 0; i0 < std::min<int>(count[q.r0], preach); i0++)
+        for (int i1 = 0; i1 < std::min<int>(count[q.r1], preach); i1++)
+          push(i0, i1, stack[q.r0][i0].this_mv.as_mv, stack[q.r1][i1].this_mv.as_mv, drl_bits(i0) + drl_bits(i1));
+    }
+  }
+  return n;
+}
+
+// X_C1B: read_inter_block_mode_info() after read_ref_frames() for the offered candidate: NEAR_NEARMV (non-joint), then
+// use_optflow 1 where its form is NEAR_NEARMV_OPTFLOW, the DRL index (one into the pair's stack; NEAR_NEARMV: one into
+// each reference's list), assign_mv() with no difference. The refinemv flag is inter_block_tail()'s (refine_flag_).
+void BlockWriter::c1b_offer_info(MV_REFERENCE_FRAME ref_frame, int16_t* inter_mode_ctx, int* pts0, int* pts0_inref) {
+  AV2_COMMON* const cm = st_.cm();
+  MACROBLOCKD* const xd = xd_;
+  MB_MODE_INFO* const mbmi = xd->mi[0];
+  FRAME_CONTEXT* const ec_ctx = xd->tile_ctx;
+  const BLOCK_SIZE bsize = mbmi->sb_type[PLANE_TYPE_Y];
+  const C1bCand& o = *offer_;
+  int_mv ref_mvs[MODE_CTX_REF_FRAMES][MAX_MV_REF_CANDIDATES] = {};
+  if (is_new_nearmv_pred_mode_disallowed(mbmi)) throw std::runtime_error("X_C1B: same-reference pair");
+  mbmi->mode = NEAR_NEARMV;
+  const int16_t mode_ctx = av2_mode_context_analyzer(inter_mode_ctx, mbmi->ref_frame);
+  w_->symbol(0, ec_ctx->inter_compound_mode_is_joint_cdf[get_inter_compound_mode_is_joint_context(cm, mbmi)], NUM_OPTIONS_IS_JOINT);
+  w_->symbol(INTER_COMPOUND_OFFSET(NEAR_NEARMV), ec_ctx->inter_compound_mode_non_joint_type_cdf[mode_ctx], NUM_OPTIONS_NON_JOINT_TYPE);
+  const bool opfl_coded = cm->features.opfl_refine_type == REFINE_SWITCHABLE && opfl_allowed_cur_refs_bsize(cm, xd, mbmi) &&
+                          is_translational_refinement_allowed(cm, mbmi->sb_type[xd->tree_type == CHROMA_PART], xd, NEAR_NEARMV_OPTFLOW);
+  if (opfl_coded != o.opfl) throw std::runtime_error("X_C1B: the candidate's optical-flow form is not the frame's");
+  if (opfl_coded) w_->symbol(1, ec_ctx->use_optflow_cdf[get_optflow_context(NEAR_NEARMV_OPTFLOW)], 2), mbmi->mode = NEAR_NEARMV_OPTFLOW;
+  mbmi->use_amvd = 0;
+  if (cm->seq_params.enable_adaptive_mvd && allow_amvd_mode(mbmi->mode)) throw std::runtime_error("X_C1B: amvd on a NEAR mode");
+  mbmi->ref_mv_idx[0] = mbmi->ref_mv_idx[1] = 0;
+  av2_find_mv_refs(cm, xd, mbmi, ref_frame, ref_mv_count_, xd->ref_mv_stack, xd->weight, ref_mvs, nullptr, xd->warp_param_stack, 0,
+                   xd->valid_num_warp_candidates);
+  if (cm->features.enable_bawp && av2_allow_bawp(cm, mbmi, xd->mi_row, xd->mi_col)) throw std::runtime_error("X_C1B: bawp on a compound");
+  mbmi->bawp_flag[0] = mbmi->bawp_flag[1] = 0;
+  for (int r = 0; r < 2; r++) xd->block_ref_scale_factors[r] = get_ref_scale_factors_const(cm, mbmi->ref_frame[r]);
+  if (is_motion_variation_allowed_bsize(bsize, xd->mi_row, xd->mi_col) && is_compound_warp_causal_allowed(cm, xd, mbmi)) {
+    mbmi->num_proj_ref[0] = av2_findSamples(cm, xd, pts0, pts0_inref, 0);
+    mbmi->num_proj_ref[1] = av2_findSamples(cm, xd, pts0, pts0_inref, 1);
+  }
+  mbmi->max_num_warp_candidates = 0;
+  if (motion_mode_allowed(cm, xd, xd->ref_mv_stack[mbmi->ref_frame[0]], mbmi) != (1 << SIMPLE_TRANSLATION))
+    throw std::runtime_error("only translation is supported");
+  mbmi->use_wedge_interintra = 0;
+  mbmi->motion_mode = SIMPLE_TRANSLATION;
+  mbmi->warpmv_with_mvd_flag = 0;
+  mbmi->jmvd_scale_mode = 0;
+  // read_drl_idx()
+  const int16_t pristine = av2_mode_context_pristine(inter_mode_ctx, mbmi->ref_frame);
+  const int idx[2] = {o.drl, o.drl1};
+  for (int r = 0; r < 1 + has_second_drl(mbmi); r++) {
+    for (int i = 0; i < cm->features.max_drl_bits; ++i) {
+      const int bit = idx[r] > i;
+      w_->symbol(bit, av2_get_drl_cdf(mbmi, ec_ctx, pristine, i), 2);
+      if (!bit) break;
+    }
+    mbmi->ref_mv_idx[r] = static_cast<uint8_t>(idx[r]);
+  }
+  set_mv_precision(mbmi, mbmi->max_mv_precision);
+  if (is_pb_mv_precision_active(cm, mbmi, bsize)) throw std::runtime_error("X_C1B: MV precision on a NEAR mode");
+  if (enable_adaptive_mvd_resolution(cm, mbmi)) set_amvd_mv_precision(mbmi, mbmi->max_mv_precision);
+  // assign_mv(): the predictors, clamped to integer where the frame's MVs are
+  const bool two = has_second_drl(mbmi);
+  int_mv mv[2] = {two ? xd->ref_mv_stack[mbmi->ref_frame[0]][idx[0]].this_mv : xd->ref_mv_stack[ref_frame][idx[0]].this_mv,
+                  two ? xd->ref_mv_stack[mbmi->ref_frame[1]][idx[1]].this_mv : xd->ref_mv_stack[ref_frame][idx[0]].comp_mv};
+  for (int r = 0; r < 2; r++) {
+    mv_clamp_to_integer(&mv[r].as_mv);
+    if (mv[r].as_mv.row != o.mv[r].row || mv[r].as_mv.col != o.mv[r].col) throw std::runtime_error("X_C1B: the candidate's MVs changed");
+    mbmi->mv[r] = mv[r];
+  }
+  mbmi->interinter_comp.type = COMPOUND_AVERAGE;
+  refine_flag_ = o.refine;
+}
+
 void BlockWriter::compound_mvs(const MV want[2], const int_mv ref_mv[2]) {
   MB_MODE_INFO* const mbmi = xd_->mi[0];
   const MvSubpelPrecision precision = mbmi->pb_mv_precision;
@@ -1574,15 +1854,15 @@ void BlockWriter::compound_mvs(const MV want[2], const int_mv ref_mv[2]) {
   const int step = 1 << (MV_PRECISION_ONE_EIGHTH_PEL - precision);
   MV diff[2];
   for (int r = 0; r < 2; r++) {
-    diff[r].row = static_cast<int16_t>((want[r].row - ref_mv[r].as_mv.row) / step * step);
-    diff[r].col = static_cast<int16_t>((want[r].col - ref_mv[r].as_mv.col) / step * step);
+    diff[r].row = static_cast<MV_COMP_DATA_TYPE>((want[r].row - ref_mv[r].as_mv.row) / step * step);
+    diff[r].col = static_cast<MV_COMP_DATA_TYPE>((want[r].col - ref_mv[r].as_mv.col) / step * step);
     write_mv_magnitude(w_, diff[r], &xd_->tile_ctx->nmvc, precision);
   }
   for (int r = 0; r < 2; r++) {
     if (diff[r].row) w_->literal(diff[r].row < 0, 1);
     if (diff[r].col) w_->literal(diff[r].col < 0, 1);
-    mbmi->mv[r].as_mv.row = static_cast<int16_t>(ref_mv[r].as_mv.row + diff[r].row);
-    mbmi->mv[r].as_mv.col = static_cast<int16_t>(ref_mv[r].as_mv.col + diff[r].col);
+    mbmi->mv[r].as_mv.row = static_cast<MV_COMP_DATA_TYPE>(ref_mv[r].as_mv.row + diff[r].row);
+    mbmi->mv[r].as_mv.col = static_cast<MV_COMP_DATA_TYPE>(ref_mv[r].as_mv.col + diff[r].col);
     mv_clamp_to_integer(&mbmi->mv[r].as_mv);
   }
 }
@@ -1627,8 +1907,8 @@ bool BlockWriter::choose_warp(int ref, MV c, MV wanted, int new_idx, int16_t mod
   const int step = 1 << (MV_PRECISION_ONE_EIGHTH_PEL - mbmi->max_mv_precision);
   auto on_grid = [&](double row, double col) {
     MV m;
-    m.row = static_cast<int16_t>(c.row + std::lround((row - c.row) / step) * step);
-    m.col = static_cast<int16_t>(c.col + std::lround((col - c.col) / step) * step);
+    m.row = static_cast<MV_COMP_DATA_TYPE>(c.row + std::lround((row - c.row) / step) * step);
+    m.col = static_cast<MV_COMP_DATA_TYPE>(c.col + std::lround((col - c.col) / step) * step);
     return m;
   };
   xd->block_ref_scale_factors[0] = get_ref_scale_factors_const(cm, mbmi->ref_frame[0]);
@@ -1705,8 +1985,8 @@ bool BlockWriter::choose_warp(int ref, MV c, MV wanted, int new_idx, int16_t mod
         const int sign = s & 1 ? -1 : 1;
         if (s < 2) t.d[0] += sign;
         else if (s < 4) t.d[1] += sign;
-        else if (s < 6) t.mv.row = static_cast<int16_t>(t.mv.row + sign * step);
-        else t.mv.col = static_cast<int16_t>(t.mv.col + sign * step);
+        else if (s < 6) t.mv.row = static_cast<MV_COMP_DATA_TYPE>(t.mv.row + sign * step);
+        else t.mv.col = static_cast<MV_COMP_DATA_TYPE>(t.mv.col + sign * step);
         if (std::abs(t.d[0]) <= lim && std::abs(t.d[1]) <= lim) trial(t);
       }
     }
@@ -1768,11 +2048,12 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
   // pair the syntax cannot code falls back to single prediction from d.ref.
   const int n_refs = cm->ref_frames_info.num_total_refs;
   const int ref = force_near ? 0 : std::min<int>(d.ref, n_refs - 1);
-  const int r0 = std::min<int>(d.ref, d.ref2), r1 = std::max<int>(d.ref, d.ref2);
+  const int r0 = offer_ ? offer_r0_ : std::min<int>(d.ref, d.ref2), r1 = offer_ ? offer_r1_ : std::max<int>(d.ref, d.ref2);
   const bool comp_signalled =
       is_comp_ref_allowed(bsize) && cm->current_frame.reference_mode == REFERENCE_MODE_SELECT;
-  const bool compound = comp_signalled && !force_near && d.inter && d.ref2 != BlockDecision::kSingleRef &&
+  const bool compound = comp_signalled && !force_near && d.inter && (d.ref2 != BlockDecision::kSingleRef || offer_) &&
                         compound_codable(r0, r1);
+  if (offer_ && !compound) throw std::runtime_error("X_C1B: the offered pair is not codable");
   if (comp_signalled)
     w_->symbol(compound, xd->tile_ctx->comp_inter_cdf[av2_get_reference_mode_context(cm, xd)], 2);
   if (compound) {
@@ -1803,6 +2084,11 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
   mbmi->warp_inter_intra = 0;
 
   if (compound) {
+    if (offer_) {
+      c1b_offer_info(ref_frame, inter_mode_ctx, pts0, pts0_inref);
+      inter_block_tail();
+      return;
+    }
 #ifdef CELV2_ORACLE
     if (d.imp) {
       import_compound(d, r0, ref_frame, inter_mode_ctx, ref_mvs, pts0, pts0_inref);
@@ -1811,8 +2097,8 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
     }
 #endif
     // NEW_NEWMV: read_inter_compound_mode() (not joint, non-joint type NEW_NEWMV), one DRL index
-    // for the pair, assign_mv() with both differences. Masked / weighted compound, optical flow
-    // and MV refinement are off in the sequence, so the average is implied.
+    // for the pair, assign_mv() with both differences. Masked / weighted compound are off in the
+    // sequence, so the average is implied; optical flow and MV refinement with --opfl / --refinemv.
     // d.mv belongs to d.ref, which may be the higher of the pair (ref_frame[1]).
     const MV m = MV{d.mv_row, d.mv_col}, m2 = MV{d.mv2_row, d.mv2_col};
     const MV want[2] = {d.ref == r0 ? m : m2, d.ref == r0 ? m2 : m};
@@ -1937,7 +2223,51 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
     if (!joint)
       w_->symbol(INTER_COMPOUND_OFFSET(NEW_NEWMV), ec_ctx->inter_compound_mode_non_joint_type_cdf[mode_ctx],
                        NUM_OPTIONS_NON_JOINT_TYPE);
-    if (cm->features.opfl_refine_type == REFINE_SWITCHABLE) throw std::runtime_error("optical flow unsupported");
+    // read_inter_compound_mode()'s use_optflow (--opfl), and the refinemv flag inter_block_tail() writes
+    // (--refinemv): of the forms the decoder allows for the pair (spec R, section 2), the least luma RD cost
+    // with those symbols' bits.
+    const PREDICTION_MODE plain = mbmi->mode;
+    const auto opfl = static_cast<PREDICTION_MODE>(comp_idx_to_opfl_mode[INTER_COMPOUND_OFFSET(plain)]);
+    const bool opfl_coded = cm->features.opfl_refine_type == REFINE_SWITCHABLE && opfl_allowed_cur_refs_bsize(cm, xd, mbmi) &&
+                            is_translational_refinement_allowed(cm, mbmi->sb_type[xd->tree_type == CHROMA_PART], xd, opfl);
+    avm_cdf_prob* const opfl_cdf = ec_ctx->use_optflow_cdf[get_optflow_context(opfl)];
+    int use_opfl = 0;
+    refine_flag_ = 0;
+    const bool forced = opfl_force_ >= 0 && opfl_coded;  // X_C1B=2 (cell B): the form TileCoder::code_block() codes
+    if (rd_cost_ && (opfl_coded || cm->seq_params.enable_refinemv)) {
+      const MB_MODE_INFO keep = *mbmi;
+      if (joint) {
+        MV m[2];
+        joint_pair(jdiff, jscale, m);
+        mbmi->mv[0].as_mv = m[0], mbmi->mv[1].as_mv = m[1];
+      } else {
+        for (int r = 0; r < 2; r++) {  // compound_mvs()'s pair
+          mbmi->mv[r].as_mv.row = static_cast<MV_COMP_DATA_TYPE>(ref_mv[r].as_mv.row + (got[r].row - ref_mv[r].as_mv.row) / step * step);
+          mbmi->mv[r].as_mv.col = static_cast<MV_COMP_DATA_TYPE>(ref_mv[r].as_mv.col + (got[r].col - ref_mv[r].as_mv.col) / step * step);
+          mv_clamp_to_integer(&mbmi->mv[r].as_mv);
+        }
+      }
+      double best = 1e300;
+      for (int o = forced ? opfl_force_ : 0; o <= (forced ? opfl_force_ : static_cast<int>(opfl_coded)); o++) {
+        mbmi->mode = o ? opfl : plain;
+        const bool sw = switchable_refinemv_flag(cm, mbmi);
+        const int def = get_default_refinemv_flag(cm, mbmi);
+        const avm_cdf_prob* const rcdf = ec_ctx->refinemv_flag_cdf[av2_get_refinemv_context(cm, xd, bsize)];
+        for (int f = sw ? 0 : def; f <= (sw ? 1 : def); f++) {
+          mbmi->refinemv_flag = static_cast<uint8_t>(f);
+          if (!av2_is_interp_needed(cm, xd)) set_default_interp_filters(mbmi, cm, xd, cm->features.interp_filter);
+          else mbmi->interp_fltr = cm->features.interp_filter;  // inter_block_tail()'s
+          const double bits =
+              kRdBitWeight * ((opfl_coded ? symbol_bits(opfl_cdf, o) : 0) + (sw ? symbol_bits(rcdf, f) : 0));
+          const double j = rd_cost_(best - bits) + bits;
+          if (j < best) best = j, use_opfl = o, refine_flag_ = f;
+        }
+      }
+      *mbmi = keep;
+    }
+    if (forced) use_opfl = opfl_force_;
+    if (opfl_coded) last_opfl_ = use_opfl, last_opfl_bits_ = symbol_bits(opfl_cdf, use_opfl), w_->symbol(use_opfl, opfl_cdf, 2);
+    if (use_opfl) mbmi->mode = opfl;
     mbmi->use_amvd = 0;
     if (cm->seq_params.enable_adaptive_mvd)  // use_amvd 0: the differences coded in full
       w_->symbol(0, ec_ctx->amvd_mode_cdf[amvd_mode_to_index(mbmi->mode)][get_amvd_context(xd)], 2);
@@ -1997,6 +2327,18 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
                      nullptr, xd->warp_param_stack, MAX_WARP_REF_CANDIDATES,
                      xd->valid_num_warp_candidates);
     const int max_drl_bits = cm->features.max_drl_bits;
+    // The recorder: what write_stacks() wrote for this block is the stack the coder reads here (a throw in a gate build,
+    // a debug assertion in the product).
+    for (int i = 0; mvs_out_ && ref_frame < mvs_out_->nref && i < mvs_out_->nmv; i++) {
+      const MV c = xd->ref_mv_stack[ref_frame][i].this_mv.as_mv;
+      const bool same = c.row == mvs_last_[ref_frame][i][0] && c.col == mvs_last_[ref_frame][i][1];
+#ifdef CELV2_MVS_GATE
+      if (!same) throw std::logic_error("X_MVS_OUT: a written stack differs from the coder's");
+#else
+      assert(same);
+      (void)same;
+#endif
+    }
     int near_idx = force_near ? 0 : -1, new_idx = 0, best_dist = INT_MAX;
     for (int i = 0; i <= max_drl_bits && !force_near; i++) {
       const MV c = xd->ref_mv_stack[ref_frame][i].this_mv.as_mv;
@@ -2023,7 +2365,9 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
       const MV c = xd->ref_mv_stack[ref_frame][new_idx].this_mv.as_mv;
       // Each distinct MV's cost once (the stack repeats MVs); a cost cut at its bound only loses,
       // and the bounds only fall (best falls, a later index costs more bits).
-      std::pair<MV, double> seen[MAX_REF_MV_STACK_SIZE + 1];
+      // The writes: the coded MV (1), the coarser precisions (3), the stack (max_drl_bits + 1, at most MAX_REF_MV_STACK_SIZE).
+      constexpr int kSeen = 1 + 3 + MAX_REF_MV_STACK_SIZE;
+      std::pair<MV, double> seen[kSeen];
       int nseen = 0;
       // CELV2_RD_STATS: this search's rd_cost_ calls, and those on an MV it costed before.
       const bool stats = celv2::rd_stats();
@@ -2046,6 +2390,7 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
         note(mv);
         const double v = rd_cost_(bound);
         mbmi->mv[0] = keep;
+        assert(nseen < kSeen);
         seen[nseen++] = {mv, v};
         return v;
       };
@@ -2057,8 +2402,8 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
         // 33 frames 1080p q100-190: anime B Y -0.38%, live action Y -0.59% BD-rate.
         const int step = 1 << (MV_PRECISION_ONE_EIGHTH_PEL - mbmi->max_mv_precision);
         MV m;
-        m.row = static_cast<int16_t>(c.row + (wanted.row - c.row) / step * step);
-        m.col = static_cast<int16_t>(c.col + (wanted.col - c.col) / step * step);
+        m.row = static_cast<MV_COMP_DATA_TYPE>(c.row + (wanted.row - c.row) / step * step);
+        m.col = static_cast<MV_COMP_DATA_TYPE>(c.col + (wanted.col - c.col) / step * step);
         const int_mv keep = mbmi->mv[0];
         // MVs tried before lost to best then, and best only falls: they are not tried again.
         MV tried[6 * 4];
@@ -2068,8 +2413,8 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
           for (int s = 0; s < 4; s++) {
             MV t = m;
             const int sign = s & 1 ? -1 : 1;
-            if (s < 2) t.row = static_cast<int16_t>(t.row + sign * step);
-            else t.col = static_cast<int16_t>(t.col + sign * step);
+            if (s < 2) t.row = static_cast<MV_COMP_DATA_TYPE>(t.row + sign * step);
+            else t.col = static_cast<MV_COMP_DATA_TYPE>(t.col + sign * step);
             if (std::any_of(tried, tried + ntried, [&](const MV& p) { return p.row == t.row && p.col == t.col; })) continue;
             tried[ntried++] = t;
             const double bits = kRdBitWeight * (comp_bits(t.row - c.row) + comp_bits(t.col - c.col) + new_idx + 1);
@@ -2094,9 +2439,9 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
           const int step = 1 << (MV_PRECISION_ONE_EIGHTH_PEL - p);
           MV base = c;
           lower_mv_precision(&base, p);
-          auto round = [&](int d) { return static_cast<int16_t>((d >= 0 ? (d + step / 2) / step : -((-d + step / 2) / step)) * step); };
+          auto round = [&](int d) { return static_cast<MV_COMP_DATA_TYPE>((d >= 0 ? (d + step / 2) / step : -((-d + step / 2) / step)) * step); };
           const MV diff{round(wanted.row - base.row), round(wanted.col - base.col)};
-          const MV t{static_cast<int16_t>(base.row + diff.row), static_cast<int16_t>(base.col + diff.col)};
+          const MV t{static_cast<MV_COMP_DATA_TYPE>(base.row + diff.row), static_cast<MV_COMP_DATA_TYPE>(base.col + diff.col)};
           // the difference's bits at that precision: mvd_comp_bits() counts quarter-pel steps
           const double bits = kRdBitWeight * (comp_bits(diff.row / (step / 2)) + comp_bits(diff.col / (step / 2)) + new_idx + 1 +
                                               mv_precision_bits(p));
@@ -2128,8 +2473,8 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
         int ir = nearest(wanted.row - c.row), ic = nearest(wanted.col - c.col);
         auto trial = [&](int r, int q) {
           const double bits = kRdBitWeight * amvd_bits(r, q);
-          mbmi->mv[0].as_mv.row = static_cast<int16_t>(c.row + get_mvd_from_amvd_index(r));
-          mbmi->mv[0].as_mv.col = static_cast<int16_t>(c.col + get_mvd_from_amvd_index(q));
+          mbmi->mv[0].as_mv.row = static_cast<MV_COMP_DATA_TYPE>(c.row + get_mvd_from_amvd_index(r));
+          mbmi->mv[0].as_mv.col = static_cast<MV_COMP_DATA_TYPE>(c.col + get_mvd_from_amvd_index(q));
           note(mbmi->mv[0].as_mv);
           return rd_cost_(std::min(abest, best) - bits) + bits;
         };
@@ -2148,8 +2493,8 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
         mbmi->mv[0] = keep;
         if (abest < best) {
           best = abest, amvd = true, new_prec = mbmi->max_mv_precision;
-          wanted.row = static_cast<int16_t>(c.row + get_mvd_from_amvd_index(ir));
-          wanted.col = static_cast<int16_t>(c.col + get_mvd_from_amvd_index(ic));
+          wanted.row = static_cast<MV_COMP_DATA_TYPE>(c.row + get_mvd_from_amvd_index(ir));
+          wanted.col = static_cast<MV_COMP_DATA_TYPE>(c.col + get_mvd_from_amvd_index(ic));
         }
       }
       for (int i = 0; i <= max_drl_bits; i++) {
@@ -2345,7 +2690,7 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
       mbmi->mv[0].as_int = ref_mv.as_int;
     } else if (mbmi->use_amvd) {
       // read_vq_amvd(): the joint type, each nonzero component's index, then the signs.
-      const MV diff{static_cast<int16_t>(wanted.row - ref_mv.as_mv.row), static_cast<int16_t>(wanted.col - ref_mv.as_mv.col)};
+      const MV diff{static_cast<MV_COMP_DATA_TYPE>(wanted.row - ref_mv.as_mv.row), static_cast<MV_COMP_DATA_TYPE>(wanted.col - ref_mv.as_mv.col)};
       const int ir = get_amvd_index_from_mvd(diff.row), ic = get_amvd_index_from_mvd(diff.col);
       if (std::abs(ir) > MAX_AMVD_INDEX || std::abs(ic) > MAX_AMVD_INDEX) throw std::runtime_error("difference not in the AMVD set");
       w_->symbol((ir ? MV_JOINT_HZVNZ : 0) | (ic ? MV_JOINT_HNZVZ : 0), ec_ctx->nmvc.amvd_joints_cdf, MV_JOINTS);
@@ -2361,14 +2706,14 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
       MV base = ref_mv.as_mv;  // below half pel the predictor is rounded to the precision first
       if (precision < MV_PRECISION_HALF_PEL) lower_mv_precision(&base, precision);
       MV diff;  // rounded to the MV precision (the decision MV may move by less than a step)
-      diff.row = static_cast<int16_t>((wanted.row - base.row) / step * step);
-      diff.col = static_cast<int16_t>((wanted.col - base.col) / step * step);
+      diff.row = static_cast<MV_COMP_DATA_TYPE>((wanted.row - base.row) / step * step);
+      diff.col = static_cast<MV_COMP_DATA_TYPE>((wanted.col - base.col) / step * step);
       write_mv_magnitude(w_, diff, &ec_ctx->nmvc, precision);
       if (is_mvd_sign_derive_allowed(cm, xd, mbmi)) throw std::runtime_error("MVD sign derivation unsupported");
       if (diff.row) w_->literal(diff.row < 0, 1);
       if (diff.col) w_->literal(diff.col < 0, 1);
-      mbmi->mv[0].as_mv.row = static_cast<int16_t>(base.row + diff.row);
-      mbmi->mv[0].as_mv.col = static_cast<int16_t>(base.col + diff.col);
+      mbmi->mv[0].as_mv.row = static_cast<MV_COMP_DATA_TYPE>(base.row + diff.row);
+      mbmi->mv[0].as_mv.col = static_cast<MV_COMP_DATA_TYPE>(base.col + diff.col);
     }
     mv_clamp_to_integer(&mbmi->mv[0].as_mv);
     if (mbmi->motion_mode == WARP_DELTA) {
@@ -2396,7 +2741,7 @@ void BlockWriter::inter_block_mode_info(const BlockDecision& d, bool force_near,
   inter_block_tail();
 }
 
-// read_inter_block_mode_info() after the MVs: no warp inter-intra, refinement or masked compound.
+// read_inter_block_mode_info() after the MVs: no warp inter-intra or masked compound.
 void BlockWriter::inter_block_tail() {
   AV2_COMMON* const cm = st_.cm();
   MACROBLOCKD* const xd = xd_;
@@ -2405,7 +2750,12 @@ void BlockWriter::inter_block_tail() {
   if (allow_warp_inter_intra(mbmi)) throw std::runtime_error("warp inter-intra unsupported");
   // read_refinemv_flag()
   mbmi->refinemv_flag = get_default_refinemv_flag(cm, mbmi);
-  if (switchable_refinemv_flag(cm, mbmi)) throw std::runtime_error("refinemv unsupported");
+  if (switchable_refinemv_flag(cm, mbmi)) {  // the compound branch's choice (refine_flag_)
+    w_->symbol(refine_flag_, xd->tile_ctx->refinemv_flag_cdf[av2_get_refinemv_context(cm, xd, mbmi->sb_type[PLANE_TYPE_Y])],
+               REFINEMV_NUM_MODES);
+    mbmi->refinemv_flag = static_cast<uint8_t>(refine_flag_);
+  }
+  refine_flag_ = 0;
   mbmi->comp_group_idx = 0;
   mbmi->interinter_comp.type = COMPOUND_AVERAGE;
   mbmi->cwp_idx = CWP_EQUAL;

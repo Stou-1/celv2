@@ -86,7 +86,10 @@ Frame420 temporal_filter(const Frame420& center, const std::vector<const Frame42
   const double n_decay[3] = {0.5 + std::log(2 * std::max(0.0, estimate_noise(center.y.data(), center.pw, center.width, center.height)) + 5),
                              0.5 + std::log(2 * std::max(0.0, estimate_noise(center.u.data(), cw, center.width / 2, center.height / 2)) + 5),
                              0.5 + std::log(2 * std::max(0.0, estimate_noise(center.v.data(), cw, center.width / 2, center.height / 2)) + 5)};
-  // Motion beyond a tenth of the shorter side (in 1/8 pels, as AVM's) weighs less.
+  // Motion beyond this weighs less. The threshold is a tenth of the shorter side in pels, but it is
+  // compared with motion in 1/8 pels, so decay starts at 1/80 of the side; AVM's temporal_filter.c
+  // mixes the units the same way. Kept on purpose: the unit-correct form (review 2026-11-26, c69f3ea)
+  // measured mean YUV +0.000% but SSIMULACRA2 +0.99% (md +3.2%, am30 +3.5%), celv2-bench\tf_fix.
   const double dist_thresh = std::max(1.0, std::min(center.width, center.height) * 0.1);
   int sw = 0, sh = 0;
   const std::vector<uint8_t> small_c = shrink(center, &sw, &sh);

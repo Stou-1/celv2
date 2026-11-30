@@ -12,7 +12,8 @@ namespace CelV2.Ui
     {
         [DataMember] public string LastPreset;
         [DataMember] public CelV2.Settings.TuneKind LastTune;  // the 内容 choice, kept across presets
-        [DataMember] public bool LastMaxEffort;  // 「とても遅いが最高画質」, kept across presets
+        [DataMember] public CelV2.Settings.SpeedKind LastSpeed;  // the 速度 choice, kept across presets
+        [DataMember(EmitDefaultValue = false)] bool LastMaxEffort;  // files from before LastSpeed: true loads as Slow
         [DataMember] public string OutputFolder;    // null = next to each input
         [DataMember] public string FfmpegFolder;    // null = search
         [DataMember] public string Mp4BoxFolder;    // null = search
@@ -21,6 +22,7 @@ namespace CelV2.Ui
         public AppSettings() { SetDefaults(); }
         [OnDeserializing] void OnDeserializing(StreamingContext c) { SetDefaults(); } // the serializer skips constructors
         void SetDefaults() { LastPreset = "標準"; }
+        [OnDeserialized] void OnDeserialized(StreamingContext c) { if (LastMaxEffort) { LastSpeed = CelV2.Settings.SpeedKind.Slow; LastMaxEffort = false; } }
 
         // A missing or unreadable file gives the defaults.
         public static AppSettings Load(string path)

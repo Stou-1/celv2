@@ -6,6 +6,7 @@
 #include <exception>
 #include <functional>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -13,7 +14,12 @@
 
 namespace celv2 {
 
-// fn(k) for k in [0, n) on threads kept for the process (hardware_concurrency - 1 of them, started
+// --cpu-threads: the logical processors every pool sizes itself for (default: this machine's, 1 at least).
+int hw_threads();
+// Sets hw_threads() (1..1024) before the first ThreadPool::get(); throws after it, when the pool's size is fixed.
+void set_hw_threads(int n);
+
+// fn(k) for k in [0, n) on threads kept for the process (hw_threads() - 1 of them, started
 // on first use) and this one, each k once, in no fixed pairing of k to thread, so the work must
 // not rely on the k's running at the same time. Starting 48 threads
 // several times a frame cost more than 1080p's filter searches themselves. It may be called from
@@ -34,7 +40,11 @@ class ThreadPool {
       std::lock_guard<std::mutex> lock(mu_);
       jobs_.push_back(&j);
     }
-    work_.notify_all();
+    // n - 1 helpers at most (the caller does the rest): a small run wakes only that many threads.
+    if (static_cast<size_t>(n - 1) < threads_.size())
+      for (int i = 1; i < n; i++) work_.notify_one();
+    else
+      work_.notify_all();
     work(j);
     std::unique_lock<std::mutex> lock(mu_);
     done_.wait(lock, [&] { return j.done == j.n && j.helpers == 0; });
@@ -43,6 +53,18 @@ class ThreadPool {
     if (j.err) std::rethrow_exception(j.err);
   }
   ~ThreadPool();
+
+ private:
+  struct Job;
+
+ public:
+  // W1b (exact speedups): fn() as one task an idle pool thread may take; join() runs it here if no thread has taken
+  // it (so it never waits on a busy pool), else waits for it, and rethrows its exception. A Task destroyed before its
+  // join() joins (and drops the exception).
+  class Task;
+  template <class F>
+  void spawn(Task& t, F fn);
+  void join(Task& t);
 
  private:
   struct Job {
@@ -63,6 +85,52 @@ class ThreadPool {
   std::vector<std::thread> threads_;
   bool stop_ = false;
 };
+
+class ThreadPool::Task {
+ public:
+  Task() = default;
+  Task(const Task&) = delete;
+  Task& operator=(const Task&) = delete;
+  ~Task() {
+    if (!spawned_) return;
+    try {
+      ThreadPool::get().join(*this);
+    } catch (...) {
+    }
+  }
+
+ private:
+  friend class ThreadPool;
+  Job j_;
+  bool spawned_ = false;
+};
+
+template <class F>
+void ThreadPool::spawn(Task& t, F fn) {
+  if (t.spawned_) throw std::logic_error("ThreadPool::spawn: the Task is not joined yet");
+  // A Task used again: its counts and exception start over (else next == n and the new fn never runs).
+  t.j_.next = 0, t.j_.done = 0, t.j_.err = nullptr;
+  t.j_.n = 1;
+  t.j_.stage = current_stage();
+  t.j_.fn = [fn = std::move(fn)](int) { fn(); };
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    jobs_.push_back(&t.j_);
+  }
+  t.spawned_ = true;
+  work_.notify_one();
+}
+
+inline void ThreadPool::join(Task& t) {
+  if (!t.spawned_) return;
+  t.spawned_ = false;
+  work(t.j_);  // here, if no thread has taken it
+  std::unique_lock<std::mutex> lock(mu_);
+  done_.wait(lock, [&] { return t.j_.done == t.j_.n && t.j_.helpers == 0; });
+  jobs_.erase(std::find(jobs_.begin(), jobs_.end(), &t.j_));
+  lock.unlock();
+  if (t.j_.err) std::rethrow_exception(t.j_.err);
+}
 
 template <class F>
 void parallel(int n, const F& fn) {

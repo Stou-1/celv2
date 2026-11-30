@@ -3,17 +3,23 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 
 #include "bitstream/obu.h"
 #include "core/film_grain.h"
+#include "core/threads.h"
 #include "core/intrabc_index.h"
 #include "core/perceptual_aq.h"
 #include "core/profile.h"
@@ -25,6 +31,7 @@
 namespace {
 
 std::atomic<bool> trial_warned{false};  // a failed GOP trial is reported once, not for every chunk
+std::atomic<bool> fif_warned{false};    // likewise W3's second pipeline
 
 // Squared error of plane o against s (the same layout) over w x h.
 template <class P>
@@ -150,6 +157,7 @@ ChunkCoder::ChunkCoder(const SeqConfig& cfg, Device device, const LoopConfig& lc
 void ChunkCoder::set_qindex_offset(int d) {
   pipe_->set_qindex_offset(d);
   if (trial_) trial_->set_qindex_offset(d);
+  if (other_) other_->set_qindex_offset(d);
 }
 
 void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<CodedFrame>&)>& after_group) {
@@ -157,8 +165,12 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
   const LoopConfig& a = lc_;
   const int bframes = a.bframes;
   gop_trial_ = lc_.gop_trial;  // per chunk: a trial lost to a failure is not lost for the chunks this worker takes next
+  fif_ = lc_.fif;
   const bool keep_recons = a.psnr || a.recon || gop_trial_;
-  auto q = [&](size_t i) -> const ChunkFrame& { return *in.at(i); };  // only for frames known to be there
+  // W3: off frames (a group still being coded) are ahead of the next unit's q(0); only this thread moves it.
+  size_t off = 0;
+  auto at = [&](size_t i) { return in.at(off + i); };
+  auto q = [&](size_t i) -> const ChunkFrame& { return *at(i); };  // only for frames known to be there
   Frame420 last_ref;  // the source of the last reference coded before the next mini-GOP (TPL's first frame)
   long long change_cut = -1000;  // the last --gop-change anchor's display number
   std::vector<CodedFrame> group;
@@ -215,7 +227,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     std::function<void(int, int, int)> split = [&](int lo, int hi, int level) {
       // with 1 or 2 slots the middle frame is gone when shown; the anchor and the hidden frames
       // must leave a slot for the last shown one
-      if (hi - lo - 1 < 3 || cfg.refs < 3 || static_cast<int>(mids.size()) + 2 >= cfg.refs) return;
+      if (hi - lo - 1 < 3 || cfg.refs < 3 || static_cast<int>(mids.size()) + 2 >= cfg.turns()) return;
       const int mid = (lo + hi) / 2;
       mids.emplace_back(static_cast<size_t>(mid), level);
       split(lo, mid, level + 1), split(mid, hi, level + 1);
@@ -229,6 +241,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
   // order: ref, the anchor (its last frame), the mids, then the rest, each predicting from the
   // nearest references on both sides.
   auto tpl_stats = [&](const Frame420& ref, size_t start, size_t m, const std::vector<std::pair<size_t, int>>& mids) {
+    celv2::WallScope wall(celv2::Wall::Tpl);
     std::vector<int> refs_at = {-1, static_cast<int>(m) - 1};  // positions coded as references so far
     std::vector<celv2::TplFrame> fr;
     std::vector<int> index(m + 1, -1);  // position + 1 -> TPL frame
@@ -250,7 +263,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     for (const auto& md : mids) refs_at.push_back(static_cast<int>(md.first)), add(static_cast<int>(md.first));
     for (int pos = 0; pos + 1 < static_cast<int>(m); pos++)
       if (index[pos + 1] < 0) add(pos);
-    return celv2::tpl_model(fr, static_cast<int>(std::thread::hardware_concurrency()));
+    return celv2::tpl_model(fr, celv2::hw_threads());
   };
   // --paq: the frame's perceptual offsets from its own source, added to the spec's (TPL's under
   // --deltaq), within +-35; every coded frame, shown or not (docs/superpowers/specs/2026-11-04-perceptual-aq-design.md).
@@ -293,6 +306,10 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     }
     return s;
   };
+  auto timed_aq = [&](celv2::Wall w, const FrameSpec& s, const Frame420& src) {  // CELV2_PROFILE's gap wall (M1)
+    celv2::WallScope wall(w);
+    return with_aq(s, src);
+  };
   // Superblock qindex offsets (FrameSpec::sb_dq) of ref, the anchor and each mid from their
   // tpl_stats() (bases: their qindex deltas, in that order).
   auto tpl_offsets = [&](const std::vector<celv2::TplStats>& st, const std::vector<int>& deltas) {
@@ -323,8 +340,12 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
   // Codes q(start, start + m) on p as one mini-GOP (m >= 2, no keyframe among them) after the
   // reference whose source is ref (TPL's first frame) and returns its shown frames in display
   // order; the caller outputs them and sets last_ref. Two may run at once on two pipelines.
-  auto code_minigop = [&](Pipeline& p, size_t start, size_t m, const Frame420& ref) {
+  // on_final (W3): Pipeline::code_group's; from that call on the group reads no frame through q (the queue's front may
+  // move), only through fr.
+  auto code_minigop = [&](Pipeline& p, size_t start, size_t m, const Frame420& ref, const std::function<void()>& on_final) {
     std::vector<Shown> out;
+    std::vector<const ChunkFrame*> fr(m);
+    for (size_t i = 0; i < m; i++) fr[i] = &q(start + i);
     // The last one first, hidden; the others from both sides (not references); then show it.
     const ChunkFrame& anchor = q(start + m - 1);
     // The mids (mids_of()), each level 8 qindex above the one before (8-frame mini-GOPs, 30 frames
@@ -369,7 +390,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     if (a.deltaq && !st.empty()) dq = tpl_offsets(st, deltas);
     FrameSpec as{false, anchor.display, false, true, anchor_q};
     if (!dq.empty()) as.sb_dq = dq[1];
-    std::vector<uint8_t> hidden = p.code(anchor.f, with_aq(as, anchor.f), &q(start + first).f, q(start + first).display);
+    std::vector<uint8_t> hidden = p.code(anchor.f, timed_aq(celv2::Wall::AnchorAq, as, anchor.f), &q(start + first).f, q(start + first).display);
     const size_t anchor_bytes = hidden.size();
     const int anchor_hint = p.display_order_hint();
     const Frame420 anchor_recon = keep_recons ? p.last_recon() : Frame420{};
@@ -384,7 +405,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
       const bool more = k + 1 < mids.size();
       FrameSpec ms{false, q(start + mid).display, false, true, deltas[2 + k]};
       if (!dq.empty()) ms.sb_dq = dq[2 + k];
-      const auto obus = p.code(q(start + mid).f, with_aq(ms, q(start + mid).f), more ? &q(start + mids[k + 1].first).f : nullptr, more ? q(start + mids[k + 1].first).display : -1);
+      const auto obus = p.code(q(start + mid).f, timed_aq(celv2::Wall::MidAq, ms, q(start + mid).f), more ? &q(start + mids[k + 1].first).f : nullptr, more ? q(start + mids[k + 1].first).display : -1);
       hidden.insert(hidden.end(), obus.begin(), obus.end());
       mid_bytes[mid] = obus.size();
       mid_hint[mid] = p.display_order_hint();
@@ -393,27 +414,34 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     }
     // The other B frames, from both sides (not references). In parallel only the last keeps a slot,
     // so they depend on none of each other and their tiles are coded at once (the same bytes as one
-    // after the other); else each takes it in turn.
+    // after the other); with --parallel-b 0 each keeps it in turn (other bytes: the next B frame may reference it).
     std::vector<size_t> leaves;
     for (size_t i = 0; i + 1 < m; i++)
       if (mid_hint[i] < 0) leaves.push_back(i);
     std::vector<const Frame420*> srcs;
     std::vector<FrameSpec> specs;
+    // --leaf-slot 0 (W4e): no leaf keeps the slot, but where none is kept since the keyframe, or where the next mini-GOP
+    // (up to bframes + 1 past this anchor) could reach more than 31 frames past the kept one. A frame's display order
+    // hint is derived from the shown frames in the slots (7-bit order hints, within 64 of the newest), and the keyframe
+    // leaves the shown slots empty (update_frame_buffers()). 31 is AVM's MAX_FRAME_DISTANCE: upstream dav2d misdecoded
+    // a leaf 42 frames past the kept one (air 120f q100 and q130 frame 97, AVM right) and none at 31.
+    const int kept = p.last_shown_display();
+    const bool keep_leaf = a.leaf_slot || kept < 0 || anchor_hint + bframes + 1 - kept > 31;  // both display order hints (a chunk keyed at display 128+ has hint = display - 128k)
     for (size_t k = 0; k < leaves.size(); k++)
       srcs.push_back(&q(start + leaves[k]).f),
-          specs.push_back(with_aq(FrameSpec{false, q(start + leaves[k]).display, true, false, a.bq, !a.parallel_b || k + 1 == leaves.size()},
+          specs.push_back(timed_aq(celv2::Wall::LeafAq, FrameSpec{false, q(start + leaves[k]).display, true, false, a.bq, !a.parallel_b || (keep_leaf && k + 1 == leaves.size())},
                                   q(start + leaves[k]).f));
     const int anchor_qindex = frame_q(p, anchor_q), b_qindex = frame_q(p, a.bq);
     // hidden_bytes: the frame's own hidden frame's, when obus only shows it.
     auto shown = [&](std::vector<uint8_t> obus, size_t i, Frame420 r, char type, int qindex, size_t hidden_bytes) {
       const size_t bytes = obus.size() + hidden_bytes;
       if (out.empty()) obus.insert(obus.begin(), hidden.begin(), hidden.end());
-      out.push_back(Shown{std::move(obus), q(start + i).display, std::move(r), &q(start + i).f, type, qindex, bytes});
+      out.push_back(Shown{std::move(obus), fr[i]->display, std::move(r), &fr[i]->f, type, qindex, bytes});
     };
     auto show_mid = [&](size_t i) { shown(p.show_existing(mid_hint[i]), i, mid_recon[i], 'B', mid_q[i], mid_bytes[i]); };
     if (a.parallel_b && srcs.size() > 1) {
       std::vector<Frame420> rs;
-      const auto obus = p.code_group(srcs, specs, keep_recons ? &rs : nullptr);
+      const auto obus = p.code_group(srcs, specs, keep_recons ? &rs : nullptr, on_final);
       for (size_t i = 0, k = 0; i + 1 < m; i++)
         if (mid_hint[i] >= 0)
           show_mid(i);
@@ -476,8 +504,63 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     end_group(static_cast<size_t>(next));
   }
 
-  while (in.at(0)) {
+  // W3 (LoopConfig::fif 1, the frame-parallel spec's F3): a mini-GOP runs on its own thread. Once its last leaf is final
+  // (Pipeline::code_group's on_final), this loop goes on with the next mini-GOP on other_, synced to that state, while
+  // the other leaves finish there. That group is then pending, its frames still at the queue's front (off), and is
+  // output and popped before anything after it. Keyframes and lone frames wait for it.
+  struct Pending {
+    std::future<std::vector<Shown>> shown;  // std::async's: its destructor waits, so no group outlives what it reads
+    size_t m;
+  };
+  std::optional<Pending> pending;
+  auto finish_pending = [&] {
+    if (!pending) return;
+    std::vector<Shown> s = pending->shown.get();
+    const size_t pm = pending->m;
+    pending.reset();
+    for (Shown& x : s) output(x.obus, x.display, x.recon, *x.src, x.type, x.qindex, x.bytes);
+    off = 0;
+    end_group(pm);
+  };
+  const int test_fail = std::getenv("CELV2_TEST_FIF_FAIL") ? std::atoi(std::getenv("CELV2_TEST_FIF_FAIL")) : 0;  // tests
+  auto fif_off = [&](const char* what) {
+    if (!fif_warned.exchange(true)) std::fprintf(stderr, "celv2enc: frames in flight off for the chunk (said once): %s\n", what);
+    fif_ = 0;
+  };
+  // CELV2_PAR's a (docs/superpowers/specs/2026-11-27-parallel-chain-design.md, section 4): once the chunk's keyframe is
+  // coded, the shadows an 8-frame mini-GOP's leaves take are made for pipe_ (code_group() waits for them), and W3's
+  // second pipeline with its shadows and GPU side on another thread (prep), taken where the first mini-GOP hands over
+  // to it. A failure there is W3's as before (fif_off); the shadows' reaches code_group()'s caller. After the keyframe,
+  // not before: the RD groups' size comes from the VRAM free at an engine's first RD buffers (vk_engine.cpp).
+  const bool par_a = par_on(cfg, 'a');
+  bool prepped = false;
+  std::future<std::unique_ptr<Pipeline>> prep;
+  auto start_prep = [&] {
+    prepped = true;
+    const size_t m8 = std::min<size_t>(static_cast<size_t>(bframes) + 1, 8);
+    const size_t leaves = m8 - 1 - mids_of(m8).size();
+    const size_t copies = a.parallel_b && leaves > 1 ? leaves - (a.leaf_slot ? 1 : 0) : 0;  // code_group()'s most
+    pipe_->warm_async(copies);
+    if (fif_ == 1 && !other_)
+      prep = std::async(std::launch::async, [this, copies, test_fail, desc = pipe_->engine_description()] {
+        if (test_fail == 1) throw std::runtime_error("CELV2_TEST_FIF_FAIL=1 is set");
+        auto o = std::make_unique<Pipeline>(cfg_, device_);
+        if (o->engine_description() != desc) throw std::runtime_error("the second pipeline's " + o->engine_description());
+        o->warm(copies, true);
+        return o;
+      });
+  };
+  auto take_prep = [&] {
+    try {
+      other_ = prep.get();
+    } catch (const std::exception& e) {
+      fif_off(e.what());
+    }
+  };
+
+  while (at(0)) {
     if (q(0).key) {
+      finish_pending();
       // A keyframe's qindex goes down as an anchor's (below), by up to 48 with the still share to the
       // frame up to 8 ahead (120 frames 1080p q100-190 after the anchors' boost: anime B
       // -2.0 / -2.2%, anime D -2.2%, anime A -0.5%, live action -0.2%, anime C -0.1%, the fast Xiph
@@ -486,7 +569,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
       const double kKeyStillBoost = a.key_boost;
       size_t ahead = 0;
       // Up to bframes + 1 ahead, as far as the frame loop ever held (and as far as the read-ahead reaches).
-      while (ahead < 8 && ahead < static_cast<size_t>(bframes) + 1 && in.at(ahead + 1) && !q(ahead + 1).key) ahead++;
+      while (ahead < 8 && ahead < static_cast<size_t>(bframes) + 1 && at(ahead + 1) && !q(ahead + 1).key) ahead++;
       int key_q = a.kq - (ahead ? static_cast<int>(std::lround(kKeyStillBoost * std::max(0.0, still_share(q(0).f, q(ahead).f) - 0.5) * 2)) : 0);
       std::vector<celv2::TplStats> st;
       if ((a.deltaq || a.tplq == 1 || a.tplq == 2) && ahead) {  // the mini-GOP after it, as it will be coded
@@ -505,11 +588,12 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
       Frame420 filtered;
       if (a.key_filter) {
         std::vector<const Frame420*> after;
-        for (size_t k = 1; k <= std::min<size_t>(2, static_cast<size_t>(bframes) + 1) && in.at(k) && !q(k).key; k++) after.push_back(&q(k).f);
+        for (size_t k = 1; k <= std::min<size_t>(2, static_cast<size_t>(bframes) + 1) && at(k) && !q(k).key; k++) after.push_back(&q(k).f);
         filtered = celv2::temporal_filter(q(0).f, after);
         filtered.grain = q(0).f.grain;
       }
       const auto obus = pipe_->code(a.key_filter ? filtered : q(0).f, with_aq(ks, q(0).f));
+      if (par_a && !prepped) start_prep();
       output(obus, q(0).display, pipe_->last_recon(), q(0).f, 'K', frame_q(*pipe_, key_q), obus.size());
       last_ref = q(0).f;
       end_group(1);
@@ -517,7 +601,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     }
     // A mini-GOP: the frames up to the next keyframe, at most bframes + 1.
     size_t m = 0;
-    while (m < static_cast<size_t>(bframes) + 1 && in.at(m) && !q(m).key) m++;
+    while (m < static_cast<size_t>(bframes) + 1 && at(m) && !q(m).key) m++;
     // --gop-still: over 8 frames only where the picture stays still to the last one (120 frames
     // 1080p, 16 frames everywhere / where the still share is 0.7 or more: kaguya -9.9 / -9.9%, live
     // action -2.6 / -1.7%, AIR +10.8 / 0%, AM +6.8 / +1.4%, Dragon Maid +5.1 / +1.9%, the fast Xiph
@@ -545,6 +629,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
         }
     }
     if (m <= 1) {
+      finish_pending();
       const auto obus = pipe_->code(q(0).f, with_aq(FrameSpec{false, q(0).display}, q(0).f));
       output(obus, q(0).display, pipe_->last_recon(), q(0).f, 'P', frame_q(*pipe_, 0), obus.size());
       last_ref = q(0).f;
@@ -559,6 +644,18 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
         gop_trial_ = false;
       }
     }
+    if (fif_ == 1 && !other_ && !prep.valid()) {  // (with prep: taken where the group hands over)
+      try {
+        if (test_fail == 1) throw std::runtime_error("CELV2_TEST_FIF_FAIL=1 is set");
+        other_ = std::make_unique<Pipeline>(cfg, device_);
+        // Auto falls back to the CPU on a GPU that fails to start: W3 never moves decisions to another engine.
+        if (other_->engine_description() != pipe_->engine_description())
+          throw std::runtime_error("the second pipeline's " + other_->engine_description());
+      } catch (const std::exception& e) {
+        fif_off(e.what());
+        other_.reset();
+      }
+    }
     std::vector<Shown> shown;
     if (m > 8 && gop_trial_) {
       // --gop-trial: the m frames as one mini-GOP (on a copy of the state, on its own thread)
@@ -570,15 +667,15 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
       std::thread trial_thread([&] {
         try {
           if (std::getenv("CELV2_TEST_TRIAL_FAIL")) throw std::runtime_error("CELV2_TEST_TRIAL_FAIL is set");  // tests/test_cli.cpp
-          one = code_minigop(*trial_, 0, m, last_ref);
+          one = code_minigop(*trial_, 0, m, last_ref, nullptr);
         } catch (...) {
           trial_err = std::current_exception();
         }
       });
       try {
-        shown = code_minigop(*pipe_, 0, 8, last_ref);
+        shown = code_minigop(*pipe_, 0, 8, last_ref, nullptr);
         if (m - 8 >= 2) {
-          for (Shown& s : code_minigop(*pipe_, 8, m - 8, q(7).f)) shown.push_back(std::move(s));
+          for (Shown& s : code_minigop(*pipe_, 8, m - 8, q(7).f, nullptr)) shown.push_back(std::move(s));
         } else {  // one frame left: as the loop codes a lone frame
           auto obus = pipe_->code(q(8).f, with_aq(FrameSpec{false, q(8).display}, q(8).f));
           const size_t bytes = obus.size();
@@ -607,11 +704,76 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
       } else if (cost(one) < cost(shown)) {
         std::swap(pipe_, trial_), shown = std::move(one);
       }
+    } else if (fif_ == 1) {
+      // The group's thread signals its state final (reached) or its end (ended), whichever comes first; it outlives
+      // this iteration, so the signal is shared.
+      struct Final {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool reached = false, ended = false;
+        void set(bool Final::*flag) {
+          {
+            std::lock_guard<std::mutex> l(mu);
+            this->*flag = true;
+          }
+          cv.notify_all();
+        }
+      };
+      const auto fin = std::make_shared<Final>();
+      Pipeline* const p = pipe_.get();
+      const bool fail = test_fail == 2 && pending;
+      std::future<std::vector<Shown>> fut = std::async(std::launch::async, [&, p, m, fail, fin] {
+        struct End {
+          std::shared_ptr<Final> f;
+          ~End() { f->set(&Final::ended); }
+        } end{fin};
+        if (fail) throw std::runtime_error("CELV2_TEST_FIF_FAIL=2 is set");
+        return code_minigop(*p, 0, m, last_ref, [fin] { fin->set(&Final::reached); });
+      });
+      bool reached;
+      {
+        std::unique_lock<std::mutex> l(fin->mu);
+        fin->cv.wait(l, [&] { return fin->reached || fin->ended; });
+        reached = fin->reached;
+      }
+      if (reached && prep.valid()) take_prep();  // CELV2_PAR's a; failed: this group ends here, as W3 off
+      if (reached && other_) {  // the next mini-GOP may start: on the other pipeline, from this state
+        last_ref = q(m - 1).f;
+        finish_pending();
+        pending = Pending{std::move(fut), m};
+        off = m;
+        std::swap(pipe_, other_);
+        {
+          celv2::WallScope w(celv2::Wall::OtherSync);
+          pipe_->sync_from(*other_);
+        }
+        continue;
+      }
+      try {
+        shown = fut.get();
+      } catch (const std::exception& e) {
+        if (!pending) throw;
+        // On the second pipeline (GPU memory is taken once coding starts): the mini-GOP again on the first one, which
+        // holds the same state once the pending leaves are done, as without W3.
+        fif_off(e.what());
+        finish_pending();
+        std::swap(pipe_, other_);
+        other_.reset();
+        shown = code_minigop(*pipe_, 0, m, last_ref, nullptr);
+      }
     } else {
-      shown = code_minigop(*pipe_, 0, m, last_ref);
+      shown = code_minigop(*pipe_, 0, m, last_ref, fif_ == 2 ? std::function<void()>([] {}) : nullptr);
     }
+    finish_pending();
     for (Shown& s : shown) output(s.obus, s.display, s.recon, *s.src, s.type, s.qindex, s.bytes);
     last_ref = q(m - 1).f;
     end_group(m);
+  }
+  finish_pending();
+  if (prep.valid()) {  // made but not reached: kept for the next chunk (a failure: the next chunk makes it as before)
+    try {
+      other_ = prep.get();
+    } catch (const std::exception&) {
+    }
   }
 }

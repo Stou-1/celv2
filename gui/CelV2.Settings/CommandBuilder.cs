@@ -16,6 +16,9 @@ namespace CelV2.Settings
     // Pure command-line assembly for ffmpeg / ffprobe / celv2enc / av2_mux / MP4Box; nothing here starts a process.
     public static class CommandBuilder
     {
+        // 処理時間を測定する: celv2enc --profile's level (the same bytes at every level).
+        public const int ProfileLevel = 2;
+
         static string Inv(double d) { return d.ToString("0.######", CultureInfo.InvariantCulture); }
         static string Inv(int n) { return n.ToString(CultureInfo.InvariantCulture); }
 
@@ -111,8 +114,9 @@ namespace CelV2.Settings
             if (s.Grain >= 0) { a.Add("--grain"); a.Add(Inv(Math.Min(50, s.Grain))); }
             if (s.ParallelB != ParallelMode.Auto) { a.Add("--parallel-b"); a.Add(s.ParallelB == ParallelMode.On ? "1" : "0"); }
             if (s.Tune != TuneKind.None) { a.Add("--tune"); a.Add(s.Tune.ToString().ToLowerInvariant()); }
-            if (s.MaxEffort) { a.Add("--preset"); a.Add("max"); }
+            if (s.Speed == SpeedKind.Slow || s.Speed == SpeedKind.Fast) { a.Add("--preset"); a.Add(s.Speed == SpeedKind.Slow ? "max" : "fast"); }
             a.Add("--workers"); a.Add(s.Workers > 0 ? Inv(s.Workers) : "auto");
+            if (s.MeasureTime) { a.Add("--profile"); a.Add(Inv(ProfileLevel)); }
             a.Add("--progress");
             if (pass != null)
             {
@@ -139,8 +143,8 @@ namespace CelV2.Settings
         public static int AudioKbpsForSize(long targetBytes, double seconds, int kbps, int floor)
         {
             if (seconds <= 0) return 0;
-            int cap = (int)(targetBytes / seconds / 1000);  // bytes / 8 x 8 bits
-            return cap >= kbps ? 0 : Math.Max(floor, cap);
+            double cap = targetBytes / seconds / 1000;  // bytes / 8 x 8 bits; as an int it wrapped negative for a big target over a short clip
+            return cap >= kbps ? 0 : Math.Max(floor, (int)cap);
         }
 
         // The IVF's bytes at qindex 255 by celv2enc's own model (src/core/size_control.cpp: pass-1 payload x
@@ -150,7 +154,9 @@ namespace CelV2.Settings
         {
             string[] t = stats.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             int q, n;
-            if (t.Length < 6 || t[0] != "celv2-stats" || !int.TryParse(t[4], out q) || !int.TryParse(t[5], out n) || t.Length < 6 + n)
+            // NumberStyles.None: digits only, whatever the culture, so a negative qindex or frame count is unreadable too
+            if (t.Length < 6 || t[0] != "celv2-stats" || !int.TryParse(t[4], NumberStyles.None, CultureInfo.InvariantCulture, out q) ||
+                !int.TryParse(t[5], NumberStyles.None, CultureInfo.InvariantCulture, out n) || t.Length - 6 < n)
                 return -1;
             double sum = 0;
             for (int i = 0; i < n; i++)

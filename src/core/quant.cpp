@@ -6,10 +6,12 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <immintrin.h>
+#include <cstring>
 #include <limits>
 #include <optional>
 
 #include "core/profile.h"
+#include "core/kernels.h"
 
 extern "C" {
 #include "av2/common/idct.h"
@@ -39,6 +41,7 @@ int64_t lambda_q8(int qindex) {
 }
 
 thread_local bool g_rd_zero = false;
+thread_local double g_uv_bit_weight = 0.0125;  // SeqConfig::uv_bit_weight's default
 
 namespace {
 
@@ -80,6 +83,18 @@ constexpr double kNoneBits = 1;
 // Under this many steps a coefficient's level 1 loses to 0 under Q0 (the first state's quantizer).
 double first_level(double weight, double psy) { return 0.5 + weight * (level_bits(1) - level_bits(0)) / 2 / (1 + psy); }
 
+// e_of[pos] = |coeff[pos]| / step (the DC's step_dc), four at a time (n a multiple of 4): divpd rounds each lane as the
+// scalar division does, and 0 / step is +0.
+void steps_of(const tran_low_t* coeff, int n, double step_dc, double step_ac, double* e_of) {
+  const __m256d v_step = _mm256_set1_pd(step_ac), v_sign = _mm256_set1_pd(-0.0);
+  for (int pos = 0; pos < n; pos += 4) {
+    const __m128i c4 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(coeff + pos));
+    _mm256_storeu_pd(e_of + pos, _mm_testz_si128(c4, c4) ? _mm256_setzero_pd()
+                                                          : _mm256_div_pd(_mm256_andnot_pd(v_sign, _mm256_cvtepi32_pd(c4)), v_step));
+  }
+  e_of[0] = std::abs(static_cast<double>(coeff[0])) / step_dc;
+}
+
 // e_of[pos]: each coefficient's magnitude in quantizer steps; returns eob, one past the last scan
 // index whose level 1 beats 0 under Q0 (the first state's quantizer). Four at a time (n is a
 // multiple of 16) by the scan indices in position order, the DC position redone with its own step.
@@ -89,8 +104,12 @@ int tcq_prep(const tran_low_t* coeff, int n, double step_dc, double step_ac, con
   int eob = 0;
   const __m256d v_step = _mm256_set1_pd(step_ac), v_first = _mm256_set1_pd(first_ac), v_sign = _mm256_set1_pd(-0.0);
   for (int pos = 0; pos < n; pos += 4) {
-    const __m256d c = _mm256_cvtepi32_pd(_mm_loadu_si128(reinterpret_cast<const __m128i*>(coeff + pos)));
-    const __m256d e = _mm256_div_pd(_mm256_andnot_pd(v_sign, c), v_step);
+    const __m128i c4 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(coeff + pos));
+    if (_mm_testz_si128(c4, c4)) {  // 0 / step is +0, under first (> 0)
+      _mm256_storeu_pd(e_of + pos, _mm256_setzero_pd());
+      continue;
+    }
+    const __m256d e = _mm256_div_pd(_mm256_andnot_pd(v_sign, _mm256_cvtepi32_pd(c4)), v_step);
     _mm256_storeu_pd(e_of + pos, e);
     for (int m = _mm256_movemask_pd(_mm256_cmp_pd(e, v_first, _CMP_GE_OQ)) & (pos ? 15 : 14); m; m &= m - 1)
       eob = std::max(eob, so->iscan[pos + _tzcnt_u32(m)] + 1);
@@ -150,6 +169,108 @@ void tcq_fresh(const TcqCands& t, double s, __m256d* lo, __m256d* hi, int64_t* s
   }
 }
 
+// C2b (exact speedups): tcq_cands()'s values for every scan position before the Viterbi, as the loops read them (each
+// field per state of a Viterbi vector, quantizers Q0 Q0 Q1 Q1, so the loops load it as it is; a missing candidate at
+// d2 = infinity, wb = 0, level 0). Two positions a step where neither is the
+// DC (its own step and no psy term: the caller's), none is clamped (base + 1 <= max_ac), the levels are in kLevelBits and e < 2^30:
+// there tcq_cands() gives the even level el0 (base or base + 1) and the odd one (the other), both present, and level 0
+// as the second even one where base > 0; d2 and wb by the same double operations in the same order (no FMA: MSVC does
+// not contract under /fp:precise). Any other step goes to tcq_cands() itself; `last` positions are the caller's.
+struct TcqPre {
+  alignas(32) double ed0[4], ew0[4], ed1[4], ew1[4], od[4], ow[4];
+  alignas(32) int64_t el0[4], el1[4], ol[4];
+  int no0;
+};
+// One per thread, shared by tcq_levels(), tcq_cost() and tcq_pre_mismatches() (none runs inside another's use of it).
+thread_local TcqPre g_tcq_pre[1024];
+void tcq_pre_of(const TcqCands& t, TcqPre& p) {
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  for (int q1 = 0; q1 < 2; q1++) {
+    const bool h0 = 0 < t.ne[q1], h1 = 1 < t.ne[q1];
+    for (int k = 2 * q1; k < 2 * q1 + 2; k++) {
+      p.ed0[k] = h0 ? t.even[q1][0].d2 : kInf, p.ew0[k] = h0 ? t.even[q1][0].wb : 0, p.el0[k] = h0 ? t.even[q1][0].l : 0;
+      p.ed1[k] = h1 ? t.even[q1][1].d2 : kInf, p.ew1[k] = h1 ? t.even[q1][1].wb : 0, p.el1[k] = h1 ? t.even[q1][1].l : 0;
+      p.od[k] = t.no[q1] ? t.odd[q1].d2 : kInf, p.ow[k] = t.no[q1] ? t.odd[q1].wb : 0, p.ol[k] = t.no[q1] ? t.odd[q1].l : 0;
+    }
+  }
+  p.no0 = t.no[0];
+}
+// es[c]: scan position c's e (c in [0, n)), every one as an AC coefficient (max_ac, psy): the caller redoes the DC's.
+void tcq_pre(const double* es, int n, int max_ac, double psy, double weight, TcqPre* pre) {
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  const double* const lb = kLevelBits.data();
+  int c = 0;
+  // Lanes: positions c, c + 1 under Q0, then under Q1. Q0's lanes add and take 0, which leaves every value as it was
+  // (e >= +0, a level's rec >= +0).
+  const __m256d v_psy = _mm256_set1_pd(psy), v_w = _mm256_set1_pd(weight), half = _mm256_setr_pd(0, 0, 0.5, 0.5), zero = _mm256_setzero_pd();
+  const __m256d v_sign = _mm256_set1_pd(-0.0), emax = _mm256_set1_pd(1 << 30), inf = _mm256_set1_pd(kInf);
+  const __m128i one = _mm_set1_epi32(1), lim = _mm_set1_epi32(std::min(max_ac, 254));
+  const __m256d wb0 = _mm256_set1_pd(weight * lb[0]);
+  for (; c + 2 <= n; c += 2) {
+    const __m256d e = _mm256_broadcast_pd(reinterpret_cast<const __m128d*>(es + c));
+    __m128i base = _mm_setzero_si128();
+    bool bad = _mm256_movemask_pd(_mm256_cmp_pd(e, emax, _CMP_NLT_UQ)) != 0;  // e >= 2^30 or NaN
+    if (!bad) {
+      base = _mm256_cvttpd_epi32(_mm256_add_pd(e, half));
+      bad = _mm_movemask_epi8(_mm_cmpgt_epi32(_mm_add_epi32(base, one), lim)) != 0;
+    }
+    if (bad) {
+      for (int i = 0; i < 2; i++) {
+        TcqCands t;
+        tcq_cands(es[c + i], max_ac, false, psy, weight, &t);
+        tcq_pre_of(t, pre[c + i]);
+      }
+      continue;
+    }
+    auto d2_of = [&](__m256d rec) {  // (e - rec) * (e - rec) + psy * |e - rec|
+      const __m256d d = _mm256_sub_pd(e, rec);
+      return _mm256_add_pd(_mm256_mul_pd(d, d), _mm256_mul_pd(v_psy, _mm256_andnot_pd(v_sign, d)));
+    };
+    auto rec_of = [&](__m128i l) { return _mm256_sub_pd(_mm256_cvtepi32_pd(l), half); };  // l == 0 ? 0 : q1 ? l - 0.5 : l
+    const __m256d d2_0 = d2_of(zero);
+    const __m128i odd = _mm_and_si128(base, one);
+    const __m128i el0 = _mm_add_epi32(base, odd), ol = _mm_sub_epi32(_mm_add_epi32(base, one), odd);
+    const __m256d base0 = _mm256_castsi256_pd(_mm256_cvtepi32_epi64(_mm_cmpeq_epi32(base, _mm_setzero_si128())));
+    // el0 is 0 only at base 0: its rec is 0
+    const __m256d fd[6] = {_mm256_blendv_pd(d2_of(rec_of(el0)), d2_0, base0), _mm256_mul_pd(v_w, _mm256_i32gather_pd(lb, el0, 8)),
+                           _mm256_blendv_pd(d2_0, inf, base0),                 _mm256_blendv_pd(wb0, zero, base0),
+                           d2_of(rec_of(ol)),                                  _mm256_mul_pd(v_w, _mm256_i32gather_pd(lb, ol, 8))};
+    const __m256i fl[2] = {_mm256_cvtepi32_epi64(el0), _mm256_cvtepi32_epi64(ol)};
+    for (int i = 0; i < 2; i++) {  // position c + i: its lanes i (Q0) and 2 + i (Q1), each twice
+      TcqPre& p = pre[c + i];
+      double* const fs[6] = {p.ed0, p.ew0, p.ed1, p.ew1, p.od, p.ow};
+      for (int f = 0; f < 6; f++) _mm256_storeu_pd(fs[f], i ? _mm256_permute4x64_pd(fd[f], 0xF5) : _mm256_permute4x64_pd(fd[f], 0xA0));
+      _mm256_storeu_si256(reinterpret_cast<__m256i*>(p.el0), i ? _mm256_permute4x64_epi64(fl[0], 0xF5) : _mm256_permute4x64_epi64(fl[0], 0xA0));
+      _mm256_storeu_si256(reinterpret_cast<__m256i*>(p.el1), _mm256_setzero_si256());
+      _mm256_storeu_si256(reinterpret_cast<__m256i*>(p.ol), i ? _mm256_permute4x64_epi64(fl[1], 0xF5) : _mm256_permute4x64_epi64(fl[1], 0xA0));
+      p.no0 = 1;
+    }
+  }
+  for (; c < n; c++) {
+    TcqCands t;
+    tcq_cands(es[c], max_ac, false, psy, weight, &t);
+    tcq_pre_of(t, pre[c]);
+  }
+}
+// tcq_fresh() from a position's TcqPre.
+void tcq_fresh(const TcqPre& t, double s, __m256d* lo, __m256d* hi, int64_t* step) {
+  constexpr int64_t kStart = 8ll << 32;
+  if (t.el0[0]) {
+    const double j = s + t.ed0[0] + t.ew0[0];
+    if (j < _mm256_cvtsd_f64(*lo)) {
+      *lo = _mm256_blend_pd(*lo, _mm256_set1_pd(j), 1);
+      if (step) step[0] = t.el0[0] | kStart;
+    }
+  }
+  if (t.no0) {
+    const double j = s + t.od[0] + t.ow[0];
+    if (j < _mm256_cvtsd_f64(*hi)) {
+      *hi = _mm256_blend_pd(*hi, _mm256_set1_pd(j), 1);
+      if (step) step[4] = t.ol[0] | kStart;
+    }
+  }
+}
+
 // force_eob >= 0: that end of block instead of tcq_prep()'s (the tests' oracle). --rd-zero, unforced: any end above the threshold or all
 // zero by one Viterbi pass, *cost holding the end's term.
 int tcq_levels(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, TX_SIZE tx, int qindex,
@@ -190,31 +311,30 @@ int tcq_levels(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff,
   const __m256i from_hi = _mm256_setr_epi64x(4ll << 32, 5ll << 32, 6ll << 32, 7ll << 32);
   const __m256d second = _mm256_castsi256_pd(_mm256_setr_epi64x(0, -1, 0, -1));  // a pair's second next state
   const double first = first_level(weight, 0), first_ac = first_level(weight, psy);
+  // C2b: every position's candidates first (tcq_pre()), the DC's and a kept last one's as tcq_cands() gives them.
+  TcqPre* const pre = g_tcq_pre;
+  {
+    double es[1024];
+    for (int c = 0; c < eob; c++) es[c] = e_of[so->scan[c]];
+    tcq_pre(es, eob, max_ac, psy, weight, pre);
+    for (const int c : {static_cast<int>(so->iscan[0]), eob - 1}) {
+      if (c >= eob) continue;
+      const int pos = so->scan[c];
+      TcqCands t;
+      tcq_cands(e_of[pos], pos == 0 ? max_dc : max_ac, !pass && c == eob - 1, pos ? psy : 0, weight, &t);
+      tcq_pre_of(t, pre[c]);
+    }
+  }
   double tail = 0;  // --rd-zero: dropped() from the position after this one up to eob - 1
   timer.reset(), timer.emplace(celv2::RdPart::TcqViterbi);
   for (int c = eob - 1; c >= 0; c--) {
     const int pos = so->scan[c];
-    TcqCands t;
-    tcq_cands(e_of[pos], pos == 0 ? max_dc : max_ac, !pass && c == eob - 1, pos ? psy : 0, weight, &t);
-    // A missing candidate costs infinity.
-    double ed[2][2], ew[2][2], od[2], ow[2];
-    int64_t el[2][2], ol[2];
-    for (int q1 = 0; q1 < 2; q1++) {
-      for (int k = 0; k < 2; k++) {
-        const bool have = k < t.ne[q1];
-        ed[q1][k] = have ? t.even[q1][k].d2 : kInf, ew[q1][k] = have ? t.even[q1][k].wb : 0;
-        el[q1][k] = have ? t.even[q1][k].l : 0;
-      }
-      od[q1] = t.no[q1] ? t.odd[q1].d2 : kInf, ow[q1] = t.no[q1] ? t.odd[q1].wb : 0;
-      ol[q1] = t.no[q1] ? t.odd[q1].l : 0;
-    }
-    // States 0-3 and 4-7 as vectors (quantizers Q0 Q0 Q1 Q1 in each), the sums as ever.
-    auto per_state = [](double q0, double q1) { return _mm256_setr_pd(q0, q0, q1, q1); };
-    auto per_state_i = [](int64_t q0, int64_t q1) { return _mm256_setr_epi64x(q0, q0, q1, q1); };
-    const __m256d ed0 = per_state(ed[0][0], ed[1][0]), ew0 = per_state(ew[0][0], ew[1][0]);
-    const __m256d ed1 = per_state(ed[0][1], ed[1][1]), ew1 = per_state(ew[0][1], ew[1][1]);
-    const __m256d odv = per_state(od[0], od[1]), owv = per_state(ow[0], ow[1]);
-    const __m256i el0 = per_state_i(el[0][0], el[1][0]), el1 = per_state_i(el[0][1], el[1][1]), olv = per_state_i(ol[0], ol[1]);
+    const TcqPre& t = pre[c];
+    // States 0-3 and 4-7 as vectors (quantizers Q0 Q0 Q1 Q1 in each, as TcqPre holds them), the sums as ever.
+    auto ld_i = [](const int64_t* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); };
+    const __m256d ed0 = _mm256_loadu_pd(t.ed0), ew0 = _mm256_loadu_pd(t.ew0), ed1 = _mm256_loadu_pd(t.ed1), ew1 = _mm256_loadu_pd(t.ew1);
+    const __m256d odv = _mm256_loadu_pd(t.od), owv = _mm256_loadu_pd(t.ow);
+    const __m256i el0 = ld_i(t.el0), el1 = ld_i(t.el1), olv = ld_i(t.ol);
     __m256d f[2], g[2];
     for (int h = 0; h < 2; h++) {
       const __m256d p = h ? hi : lo;
@@ -261,7 +381,7 @@ int tcq_levels(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff,
   int end = eob;
   for (int c = 0; c < eob; c++) {
     const int pos = so->scan[c];
-    const int l = static_cast<int16_t>(step[c][s]);
+    const int l = static_cast<int32_t>(step[c][s]);  // the low 32 bits: up to max_dc (0xffffff / (2 dc_q)), past int16 at 10 bits
     qcoeff[pos] = coeff[pos] < 0 ? -l : l;
     s = static_cast<int>(step[c][s] >> 32);
     if (s == 8) {
@@ -290,8 +410,7 @@ int tcq_levels(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff,
 
 // --rd-zero on the plain path: whether no levels beat these, by J. e_at, l_at: a position's magnitude in steps and level.
 template <class E, class L>
-bool zero_wins(int n, int eob, const SCAN_ORDER* so, double psy, E e_at, L l_at) {
-  const double m = kBitWeight;
+bool zero_wins(int n, int eob, const SCAN_ORDER* so, double psy, double m, E e_at, L l_at) {
   double levels = m * end_bits(eob), none = m * kNoneBits;
   for (int pos = 0; pos < n; pos++) {
     const double e = e_at(pos);
@@ -334,23 +453,27 @@ double tcq_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, const SCAN_ORDE
   constexpr double kInf = std::numeric_limits<double>::infinity();
   __m256d lo = _mm256_setr_pd(pass ? kInf : 0, kInf, kInf, kInf), hi = _mm256_set1_pd(kInf);  // the paths of states 0-3, 4-7
   const double first = first_level(weight, 0), first_ac = first_level(weight, psy);
+  // C2b: every position's candidates first (tcq_pre()), the DC's and a kept last one's as tcq_cands() gives them.
+  TcqPre* const pre = g_tcq_pre;
+  {
+    double es[1024];
+    for (int c = 0; c < eob; c++) es[c] = e_of[so->scan[c]];
+    tcq_pre(es, eob, max_ac, psy, weight, pre);
+    for (const int c : {static_cast<int>(so->iscan[0]), eob - 1}) {
+      if (c >= eob) continue;
+      const int pos = so->scan[c];
+      TcqCands t;
+      tcq_cands(e_of[pos], pos == 0 ? max_dc : max_ac, !pass && c == eob - 1, pos ? psy : 0, weight, &t);
+      tcq_pre_of(t, pre[c]);
+    }
+  }
   double tail = 0;  // as tcq_levels()
   for (int c = eob - 1; c >= 0; c--) {
     const int pos = so->scan[c];
-    TcqCands t;
-    tcq_cands(e_of[pos], pos == 0 ? max_dc : max_ac, !pass && c == eob - 1, pos ? psy : 0, weight, &t);
-    // A missing candidate costs infinity.
-    double ed[2][2], ew[2][2], od[2], ow[2];
-    for (int q1 = 0; q1 < 2; q1++) {
-      for (int k = 0; k < 2; k++)
-        ed[q1][k] = k < t.ne[q1] ? t.even[q1][k].d2 : kInf, ew[q1][k] = k < t.ne[q1] ? t.even[q1][k].wb : 0;
-      od[q1] = t.no[q1] ? t.odd[q1].d2 : kInf, ow[q1] = t.no[q1] ? t.odd[q1].wb : 0;
-    }
-    // States 0-3 and 4-7 as vectors (quantizers Q0 Q0 Q1 Q1 in each), the sums as tcq_levels()'s.
-    auto per_state = [](double q0, double q1) { return _mm256_setr_pd(q0, q0, q1, q1); };
-    const __m256d ed0 = per_state(ed[0][0], ed[1][0]), ew0 = per_state(ew[0][0], ew[1][0]);
-    const __m256d ed1 = per_state(ed[0][1], ed[1][1]), ew1 = per_state(ew[0][1], ew[1][1]);
-    const __m256d odv = per_state(od[0], od[1]), owv = per_state(ow[0], ow[1]);
+    const TcqPre& t = pre[c];
+    // States 0-3 and 4-7 as vectors (quantizers Q0 Q0 Q1 Q1 in each, as TcqPre holds them), the sums as ever.
+    const __m256d ed0 = _mm256_loadu_pd(t.ed0), ew0 = _mm256_loadu_pd(t.ew0), ed1 = _mm256_loadu_pd(t.ed1), ew1 = _mm256_loadu_pd(t.ew1);
+    const __m256d odv = _mm256_loadu_pd(t.od), owv = _mm256_loadu_pd(t.ow);
     __m256d f[2];
     for (int h = 0; h < 2; h++) {
       const __m256d p = h ? hi : lo;
@@ -380,7 +503,42 @@ double tcq_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, const SCAN_ORDE
 
 }  // namespace
 
+namespace celv2::kern {  // tests/checkasm
+int tcq_prep(const tran_low_t* coeff, int n, double step_dc, double step_ac, const SCAN_ORDER* so, double* e_of, double psy,
+             double weight) {
+  return ::tcq_prep(coeff, n, step_dc, step_ac, so, e_of, psy, weight);
+}
+int tcq_levels(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, TX_SIZE tx, int qindex, const SCAN_ORDER* so,
+               double* cost, int bd, double psy, int force_eob) {
+  return ::tcq_levels(coeff, qcoeff, dqcoeff, tx, qindex, so, cost, bd, psy, force_eob);
+}
+}  // namespace celv2::kern
+
 double coeff_level_bits(int l) { return level_bits(l); }
+
+int64_t tcq_pre_mismatches(const double* es, int n, int max_ac, double psy) {
+  TcqPre* const pre = g_tcq_pre;
+  int64_t bad = 0;
+  for (int c0 = 0; c0 < n; c0 += 1024) {
+    const int m = std::min(1024, n - c0);
+    tcq_pre(es + c0, m, max_ac, psy, kTcqBitWeight, pre);
+    for (int i = 0; i < m; i++) {
+      TcqCands t;
+      tcq_cands(es[c0 + i], max_ac, false, psy, kTcqBitWeight, &t);
+      TcqPre r;
+      tcq_pre_of(t, r);
+      const TcqPre& v = pre[i];
+      bad += std::memcmp(r.ed0, v.ed0, sizeof r.ed0 * 6) != 0 || std::memcmp(r.el0, v.el0, sizeof r.el0 * 3) != 0 || r.no0 != v.no0;
+    }
+  }
+  return bad;
+}
+
+double plain_bit_weight(int plane) {
+  auto of = [](const char* n) { const char* e = std::getenv(n); return e && *e ? std::atof(e) : -1.0; };
+  static const double y = of("X_YPQW"), uv = of("X_UVQW");
+  return plane ? (uv >= 0 ? uv : g_uv_bit_weight) : (y >= 0 ? y : kBitWeight);
+}
 
 double tcq_end_cost(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, TX_SIZE tx, int qindex, TX_TYPE tx_type, int end, double psy) {
   const SCAN_ORDER* const so = get_scan(tx, tx_type);
@@ -394,7 +552,8 @@ double tcq_end_cost(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqc
   return c + weight * (end ? end_bits(end) : kNoneBits);
 }
 
-double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx_type, int* eob_out, bool tcq, double psy) {
+double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx_type, int* eob_out, bool tcq, double psy,
+                     int plane) {
   celv2::HotScope prof(celv2::Stage::Quant);
   if (tcq) return tcq_cost(coeff, tx, qindex, get_scan(tx, tx_type), eob_out, psy);
   // quantize()'s choices step for step (levels, then the trailing +-1 trimming), without the
@@ -406,12 +565,12 @@ double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx
   const SCAN_ORDER* const so = get_scan(tx, tx_type);
   const double step_dc = dc_q / scale, step_ac = ac_q / scale;
   const int max_dc = 0xffffff / dc_q, max_ac = 0xffffff / ac_q;
-  const double weight = kBitWeight;
+  const double weight = plain_bit_weight(plane);
   double e_of[1024];
-  int16_t level_of[1024];
+  int level_of[1024];  // up to max_dc (0xffffff / dc_q): past int16 at 10 bits
+  steps_of(coeff, n, step_dc, step_ac, e_of);
   for (int pos = 0; pos < n; pos++) {
-    const double e = std::abs(static_cast<double>(coeff[pos])) / (pos == 0 ? step_dc : step_ac);
-    e_of[pos] = e;
+    const double e = e_of[pos];
     if (e < 0.5) {
       level_of[pos] = 0;
       continue;
@@ -425,7 +584,7 @@ double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx
       if (j < best) best = j, level = l;
     }
     const int max_level = pos == 0 ? max_dc : max_ac;
-    level_of[pos] = static_cast<int16_t>(std::min(level, max_level));
+    level_of[pos] = std::min(level, max_level);
   }
   int last = n - 1;
   while (last >= 0 && !level_of[so->scan[last]]) last--;
@@ -439,8 +598,8 @@ double quantize_cost(const tran_low_t* coeff, TX_SIZE tx, int qindex, TX_TYPE tx
     level_of[so->scan[last]] = 0;
     last = prev;
   }
-  if (g_rd_zero && last >= 0 && zero_wins(n, last + 1, so, psy, [&](int pos) { return e_of[pos]; }, [&](int pos) { return static_cast<int>(level_of[pos]); })) {
-    std::fill(level_of, level_of + n, static_cast<int16_t>(0));
+  if (g_rd_zero && last >= 0 && zero_wins(n, last + 1, so, psy, weight, [&](int pos) { return e_of[pos]; }, [&](int pos) { return level_of[pos]; })) {
+    std::fill(level_of, level_of + n, 0);
     last = -1;
   }
   const int eob = last + 1;  // in scan order
@@ -459,18 +618,24 @@ int quantize(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, T
   if (tcq) return tcq_levels(coeff, qcoeff, dqcoeff, tx, qindex, get_scan(tx, tx_type), cost, bd, psy);
   const int dc_q = av2_dc_quant_QTX(qindex, 0, 0, kQDepth);
   const int ac_q = av2_ac_quant_QTX(qindex, 0, 0, kQDepth);
-  (void)plane;  // all plane delta-q values are 0 in celv2
+  // the step ignores the plane: all plane delta-q values are 0 in celv2
   const int n = get_txb_wide(tx) * get_txb_high(tx);
   const double scale = static_cast<double>(1 << (QUANT_TABLE_BITS + av2_get_tx_scale(tx)));
   const SCAN_ORDER* const so = get_scan(tx, tx_type);
   const double step_dc = dc_q / scale, step_ac = ac_q / scale;
   // Keep level * dqv inside the decoder's 24-bit mask.
   const int max_dc = 0xffffff / dc_q, max_ac = 0xffffff / ac_q;
-  const double weight = kBitWeight;
+  const double weight = plain_bit_weight(plane);
   // Each level: the cheapest of round-to-nearest, one less and zero, by squared error (in steps)
-  // plus kBitWeight per estimated bit.
+  // plus kBitWeight per estimated bit. Under half a step only level 0 is tried (hi 0), as in quantize_cost().
+  double e_of[1024];
+  steps_of(coeff, n, step_dc, step_ac, e_of);
   for (int pos = 0; pos < n; pos++) {
-    const double e = std::abs(static_cast<double>(coeff[pos])) / (pos == 0 ? step_dc : step_ac);
+    const double e = e_of[pos];
+    if (e < 0.5) {
+      qcoeff[pos] = 0;
+      continue;
+    }
     const int hi = static_cast<int>(std::floor(e + 0.5));
     int level = 0;
     double best = 1e300;
@@ -492,7 +657,7 @@ int quantize(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, T
     int prev = last - 1;
     while (prev >= 0 && !qcoeff[so->scan[prev]]) prev--;
     const int pos = so->scan[last];
-    const double e = std::abs(static_cast<double>(coeff[pos])) / (pos == 0 ? step_dc : step_ac);
+    const double e = e_of[pos];
     const double dj = (e * e - (e - 1) * (e - 1)) + (pos ? psy * (e - std::abs(e - 1)) : 0) -
                       weight * (level_bits(1) + 0.6 * (last - prev - 1) + 1.0);
     if (dj >= 0) break;
@@ -500,8 +665,7 @@ int quantize(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, T
     last = prev;
   }
   if (g_rd_zero && last >= 0 &&
-      zero_wins(n, last + 1, so, psy, [&](int pos) { return std::abs(static_cast<double>(coeff[pos])) / (pos == 0 ? step_dc : step_ac); },
-                [&](int pos) { return std::abs(static_cast<int>(qcoeff[pos])); }))
+      zero_wins(n, last + 1, so, psy, weight, [&](int pos) { return e_of[pos]; }, [&](int pos) { return std::abs(static_cast<int>(qcoeff[pos])); }))
     std::fill(qcoeff, qcoeff + n, 0);
   int eob = 0;
   for (int pos = 0; pos < n; pos++) {
@@ -511,7 +675,7 @@ int quantize(const tran_low_t* coeff, tran_low_t* qcoeff, tran_low_t* dqcoeff, T
   if (cost) {
     double j = 0;
     for (int pos = 0; pos < n; pos++) {
-      const double e = std::abs(static_cast<double>(coeff[pos])) / (pos == 0 ? step_dc : step_ac);
+      const double e = e_of[pos];
       const int l = std::abs(static_cast<int>(qcoeff[pos]));
       j += (e - l) * (e - l) + (pos ? psy * std::abs(e - l) : 0) + (so->iscan[pos] < eob ? weight * level_bits(l) : 0);
     }

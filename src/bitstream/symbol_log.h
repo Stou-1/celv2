@@ -4,11 +4,13 @@
 // with its own copy of the CDFs, which must start where the logged ones started (for the first
 // superblock row of a tile; later rows' logs continue from the CDFs the rows before left).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -56,8 +58,12 @@ class SymbolLog {
   void quniform(uint16_t n, uint16_t v) { log_.push_back({static_cast<uint32_t>(n) << 3 | kQuniform, v}); }
   // read_cdef()'s strength index of the 64x64 unit at this block, decided after the tile is logged
   // (CodecState::cdef()): replay() hands the position to its cdef callback, which codes it on the
-  // unit's final neighbours. No CDF adapts here (nothing estimates bits from the CDEF CDFs).
-  void cdef(int mi_row, int mi_col) { log_.push_back({kCdef, mi_row << 16 | mi_col}); }
+  // unit's final neighbours. No CDF adapts here (nothing estimates bits from the CDEF CDFs). adaptive (--cdef-skip 2):
+  // every block is logged, 1 with a residual, 2 skip_txfm, and the callback keeps read_cdef()'s cdef_transmitted for
+  // the frame bit CodecState::cdef() chose after the tile (the index's place depends on it).
+  void cdef(int mi_row, int mi_col, int adaptive = 0) {
+    log_.push_back({static_cast<uint32_t>(adaptive) << 4 | kCdef, mi_row << 16 | mi_col});
+  }
   // loop_restoration_read_sb_coeffs() of the chroma units in the superblock at this position, decided after the tile
   // is logged (CodecState::restore(): unit size, types and taps): replay() hands the position to its lr callback. A
   // kCdef entry with bit 3 set. No CDF adapts here.
@@ -84,7 +90,7 @@ class SymbolLog {
   // the values of deferred() symbols, by their index. cdef: codes a cdef() entry's index; ccso: a
   // ccso() entry's flag; lr: an lr() entry's units.
   void replay(avm_writer* w, FRAME_CONTEXT* fc, int* base_qindex, const uint8_t* deferred = nullptr,
-              const std::function<void(avm_writer*, int, int)>& cdef = {},
+              const std::function<void(avm_writer*, int, int, int)>& cdef = {},
               const std::function<void(avm_writer*, int, MB_MODE_INFO*, MB_MODE_INFO*, MB_MODE_INFO*)>& ccso = {},
               const std::function<void(avm_writer*, int, int)>& lr = {}) const {
     avm_cdf_prob* const base = reinterpret_cast<avm_cdf_prob*>(fc);
@@ -96,8 +102,11 @@ class SymbolLog {
           if (deferred[e.v] < ((e.a >> 3) & 63)) avm_write_symbol(w, deferred[e.v], base + (e.a >> 9), (e.a >> 3) & 63);
           break;
         case kCdef:
-          if (!((e.a >> 3) ? lr : cdef)) throw std::logic_error("a CDEF index or restoration units without their writer");
-          ((e.a >> 3) ? lr : cdef)(w, e.v >> 16, e.v & 0xffff);
+          if (!((e.a >> 3 & 1) ? bool(lr) : bool(cdef))) throw std::logic_error("a CDEF index or restoration units without their writer");
+          if (e.a >> 3 & 1)
+            lr(w, e.v >> 16, e.v & 0xffff);
+          else
+            cdef(w, e.v >> 16, e.v & 0xffff, static_cast<int>(e.a >> 4));
           break;
         case kCcso: {
           if (!ccso) throw std::logic_error("a CCSO flag without its writer");
@@ -131,7 +140,26 @@ class SymbolLog {
   // everything logged after size() was n.
   void count(bool on) { count_ = on, bits_ = 0; }
   double bits() const { return bits_; }
+  // The count's state, for a trial inside a counted coding (TileCoder::Snapshot, code_block()'s --skip-txfm trials):
+  // put back, the outer count goes on.
+  std::pair<bool, double> counting() const { return {count_, bits_}; }
+  void set_counting(std::pair<bool, double> c) { count_ = c.first, bits_ = c.second; }
   void truncate(size_t n) { log_.resize(n); }
+  // Every CDF the entries logged since size() was n adapted, put back from saved (a copy of fc, the logged CDFs, taken
+  // then): fc ends as a copy of all of saved would leave it, as only symbol(), deferred() and delta_q() adapt CDFs, each
+  // its n + 1 values (update_cdf() writes the probabilities and the counter after them).
+  void restore_cdfs(size_t n, FRAME_CONTEXT* fc, const FRAME_CONTEXT& saved) const {
+    if (reinterpret_cast<avm_cdf_prob*>(fc) != base_) throw std::logic_error("restore_cdfs: not the logged CDFs");
+    if (!update_) return;
+    const avm_cdf_prob* const from = reinterpret_cast<const avm_cdf_prob*>(&saved);
+    for (size_t i = n; i < log_.size(); i++) {
+      const uint32_t a = log_[i].a, kind = a & 7;
+      if (kind == kSymbol || kind == kDeferred)
+        std::copy_n(from + (a >> 9), ((a >> 3) & 63) + 1, base_ + (a >> 9));
+      else if (kind == kDeltaQ)
+        std::copy_n(from + kDeltaQCdf, DELTA_Q_PROBS + 2, base_ + kDeltaQCdf);
+    }
+  }
 
  private:
   enum : uint32_t { kSymbol, kLiteral, kBit, kQuniform, kDeltaQ, kDeferred, kCdef, kCcso };

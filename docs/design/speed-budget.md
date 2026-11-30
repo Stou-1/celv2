@@ -67,6 +67,17 @@ are 3-9%.
 | Vulkan's waiting (the wait spec's V1, V2 with one queue per GPU, V3) | 84617c4 | gap 0.4% | gap 3.1% / +5.2% | +1.4% | | fps. S1 and AIR: the gap to CUDA, down from 6.7 and 7.6%; DM and S3 against V1; the B50 +59%. The user accepted the 3.1% on 2026-11-08 and CUDA was removed. docs/reports/2026-11-05-vulkan-only.md |
 | `fwd_dct()` with AVX-512 for sizes with both sides >= 16, chosen by CPUID (`CELV2_SIMD=avx2` turns it off) | 636e9a6 | -10.0% | -11.5% / not run | not run | not run | CPU a frame, the same bytes (5 md5s, 9 sizes in the unit test); 吉村 -7.7%. fps 10.23 to 11.08 (S1). Banked: not an offset for any capacity item (user, 2026-11-12); those are measured against 636e9a6 or later. Machines without AVX-512 do not get it |
 
+## Opt-in: the RD pass's trials scored on the GPU (C17 step 2, `CELV2_RD_SHARE`)
+
+Not a default: share 0 (the CPU) stays the default after step 2e, because auto (`CELV2_RD_SHARE=auto`) failed the
+spec's rule. The same bytes at every share. docs/reports/2026-11-15-c17-step2e-speed-auto.md.
+
+| Change | Commit | S1 | S2 AIR / DM | S3 | S4 | Note |
+|---|---|---|---|---|---|---|
+| Share 0 with auto built (the default; against 6293aca, alternating, 3 rounds) | bd8af33 | -0.2% | not run | not run | not run | CPU a frame; fps +0.4% |
+| Forced share 8, against share 0 (5090, one build, alternating, 2 rounds, medians) | bd8af33 | -59.2% | -59.9% / not run | -63.5% | not run | CPU a frame. fps +14.1% (S1), +29.2% (AIR), +44.8% (S3), 吉村 +16.0% (CPU -53.0%); S1 at 16 CPUs +48.5%; a16k +18.0% (CPU -34.1%). Best share by fps: 5 on S1 (+17.6%), 8 on AIR, 6 on 吉村 (+22.7%), 7 on S3 (+46.8%). B50 S1: share 4 -12.9%, 8 -18.2% fps |
+| Auto, against share 0 (the same runs) | bd8af33 | -1.4% | -2.2% / not run | -11.2% | not run | CPU a frame. fps 5090: -0.3, -0.5, +4.8%, 吉村 +3.3% (picks 0 at 24 CPUs; 8 at 16 CPUs, +43.3%); B50: -0.6, -0.6, -2.9%, 吉村 -5.2% |
+
 ## Against v0.1.0 (2026-11-06, aa3631c, quiet machine, 2 rounds alternating)
 
 | Run | v0.1.0 fps | Now fps | Time | Size at q130 |

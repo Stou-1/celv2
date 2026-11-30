@@ -1,5 +1,23 @@
 # The RD pass's scoring on the GPU, in fixed point (design)
 
+**Step 2 resumed (the user, 2026-11-14), with the transform in float.** The blocker above (an integer DCT near
+enough to fwd_dct()) goes: the GPU runs fwd_dct()'s own float Lee DCT, the same operations on the same values per
+lane, every one `precise` (SPIR-V NoContraction, so no FMA; tools/c17/gen_lee.py writes it as straight-line Slang,
+2325 operations, every one marked). Spike `c17_lee` on the S1, Dragon Maid and crowd_run dumps (1.66 M transforms,
+280 M coefficients): **0 coefficients differ** from fwd_dct_avx2() and fwd_dct_avx512(), on the RTX 5090 and the Arc
+Pro B50. Every call, no memo: 2.2 / 2.5 ms a frame on the 5090 (S1 / DM), 15.6 / 19.3 ms on the B50, against step
+0b's 16 / 42 ms for the integer transform and TCQ together. So step 2 changes no byte: the RD pass keeps fwd_dct()
+and step 1's integer quantizers, the GPU gives the same coefficients, and every check is md5 equality against v0.3.
+What the float form needs: IEEE add, subtract and multiply correctly rounded (Vulkan requires it for fp32), no
+contraction (NoContraction), and no denormals (none arise: integer inputs and factors 0.5-41 keep every non-zero
+value above 2^-40). The 64-point dropped energy (rd_pass.cpp:264-275) is a double product and an llround: fp64 on
+the GPU, or the CPU's form moved to integers by a test that it gives the same values. Still to show: the TCQ and
+sums on the GPU against rdi::quant_cost() (a packed Viterbi), then the predictions, then fps at 48 threads, which
+the fps-cap report puts near +2% for the RD pass's CPU alone.
+
+**The design of the rest of step 2** (TCQ and sums, the dropped energy, the predictions, the integration, the step
+plan): docs/superpowers/specs/2026-11-14-c17-step2-gpu-scoring-design.md. Where it and the text below differ, it holds.
+
 **Step 1 done in part (2026-11-09): docs/reports/2026-11-09-c17-step1.md.** The quantizers and every cost of the
 RD pass are integers (src/core/rd_int.h: J units, 1/512 bits, the TCQ Viterbi and the plain path, --rd-zero, int64
 sums saturating at 2^62); BD-rate -0.03% mean, worst +0.04%. The transform stays fwd_dct() (float): AVM's integer

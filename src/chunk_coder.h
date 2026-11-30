@@ -85,6 +85,7 @@ struct CodedFrame {
 struct LoopConfig {
   int bframes = 3;
   bool parallel_b = true;
+  bool leaf_slot = true;  // --leaf-slot
   bool psnr = false, recon = false;
   bool pyramid = true, deltaq = false;
   int tplq = 0, bq = 16, aq = -16, mq = 0, kq = 0;
@@ -99,6 +100,10 @@ struct LoopConfig {
   // least after the last one (that frame its anchor; 0: off).
   double gop_change = 0;
   int screen = 0;  // --screen: 0 off, 1 every frame, 2 (auto) the per-frame gate (core/screen_gate.h)
+  // W3, frames in flight (docs/superpowers/specs/2026-11-24-frame-parallel-design.md; CELV2_FIF): 0 off; 1 a mini-GOP's
+  // last leaf (it keeps the shown slot) is coded first, then the next mini-GOP starts on a second pipeline while the
+  // other leaves finish; 2 that order, but the next mini-GOP waits. The same bytes in all.
+  int fif = 0;
 };
 
 class ChunkCoder {
@@ -117,4 +122,6 @@ class ChunkCoder {
   LoopConfig lc_;
   std::unique_ptr<Pipeline> pipe_, trial_;  // trial_: --gop-trial's other way of coding a mini-GOP
   bool gop_trial_;  // off for the rest of a chunk when the trial pipeline cannot be made or fails
+  std::unique_ptr<Pipeline> other_;  // W3's second pipeline (LoopConfig::fif 1)
+  int fif_ = 0;  // LoopConfig::fif, off for the rest of a chunk when other_ cannot be made or fails
 };

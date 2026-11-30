@@ -8,6 +8,11 @@ v1.0.0 decoder: the tests compare per-frame MD5s against the in-process AVM deco
 CelV2 is an independent project. It is not affiliated with or endorsed by the Alliance for
 Open Media.
 
+**100% AI-written code.** All of CelV2's own code (the encoder, the GPU shaders, the GUI, the tests and the
+tools) and its documents were written by AI: Anthropic's Claude, through Claude Code. No line was written by
+hand; the author set the goals and made the decisions. Third-party code it builds on (the AVM library and the
+files under `third_party/`) keeps its own authors and licenses.
+
 ## Download
 
 [Releases](https://github.com/Stou-1/celv2/releases) has a Windows zip with the GUI (Japanese UI),
@@ -32,7 +37,8 @@ building from source. [gui/README_ja.txt](gui/README_ja.txt) (Japanese) says how
   chroma modes searched apart from luma, chroma from luma (CfL, with `--tune animation`; else
   multi-hypothesis cross-component prediction, MHCCP).
 - Inter: NEARMV / NEWMV with MV refinement, adaptive and joint MVDs, compound prediction, global
-  motion, BAWP for fades, local warp (`--warp`, off by default), inter-intra (`--interintra`, off by default), skip mode.
+  motion, BAWP for fades, local warp (`--warp`, off by default), inter-intra (`--interintra`, off by default), skip mode,
+  NEAR_NEARMV with optical-flow refinement (`--near-opfl`, on except under `--tune animation` and `--preset fast`).
 - Residual: DCT / ADST / identity transforms with transform partitions, the intra secondary
   transform (IST) on luma, the cross-chroma transform (CCTX, U and V rotated together),
   trellis coded quantization (TCQ).
@@ -60,7 +66,9 @@ crowd_run, park_joy and ducks_take_off are public.)
   (`scripts\env.ps1` finds Visual Studio with vswhere; `CELV2_VS` and `CELV2_NASM` override it)
 - Optional, for the Vulkan engine: the Vulkan headers and `slangc`, from the LunarG SDK
   (`VULKAN_SDK`), the PATH, or unpacked under `%LOCALAPPDATA%\bin` (`Vulkan-Headers-<version>`,
-  `slang-<version>`). Without them the Vulkan engine is left out.
+  `slang-<version>`). Without them the Vulkan engine is left out. `slangc` must be slang-2026.19 (the portable one
+  under `%LOCALAPPDATA%\bin` is preferred; pass `-DCELV2_SLANGC=<path>` otherwise): the SDK's own slangc compiles the
+  RD-scoring shaders so that they no longer match the CPU, and CMake refuses any `slangc -v` but 2026.19.
 - A CPU with AVX2 (the build uses `/arch:AVX2`)
 - The AVM source tree at tag `v1.0.0` (commit `966a7d7cd6fcf60360caf5dc413b2aeeb65e144d`), from
   <https://github.com/AOMediaCodec/avm>
@@ -104,10 +112,12 @@ makes the first frame of each new shot a keyframe; one-frame flashes and black f
 are not cuts. `--refs N` (1..7) sets how many past frames an inter frame may predict from.
 
 `--bframes N` (0..15) codes up to N frames after the frame that follows them: that one is coded
-hidden, the N frames predict from both sides, and the hidden one is then shown (default 7 with
+hidden, the N frames predict from both sides, and the hidden one is then shown (default 15 with
 `--refs 5` or more and `--qindex 100` or more, else 3). Every temporal unit still outputs one
-frame, in display order. `--bq D` and `--aq D` offset the qindex of those B frames and of the
-hidden frames. With `--pyramid 1` (the default) the middle of 3 or more B frames is coded next,
+frame, in display order. `--gop-still T` keeps a mini-GOP over 8 frames at 16 only where the
+picture holds still through it (its still share reaches T), else cuts it to 8 (default 0.7; anime
+is meant for `--tune animation`, which takes 0.85). `--bq D` and `--aq D` offset the qindex of those
+B frames and of the hidden frames. With `--pyramid 1` (the default) the middle of 3 or more B frames is coded next,
 hidden, and the others predict from it too.
 
 Tiles are coded on separate CPU threads. Without `--tile-columns` / `--tile-rows` (log2 counts),
@@ -123,9 +133,12 @@ the other cores.
 ### Settings by content, effort and size
 
 `--tune animation|film|still` sets several options for the kind of video (as x264's `--tune`):
-longer mini-GOPs where the picture stays still, and keyframe boosts, temporal MVs and a temporally
+16-frame mini-GOPs only where the picture holds stiller (`--gop-still 0.85`), keyframe boosts, temporal MVs and a temporally
 filtered keyframe (`--key-filter`) for anime; delta-q
 for live action; 16-frame mini-GOPs throughout for slides. Options given on the command line win.
+Chroma's bit weight in the quantizer follows it too: 0.14 with `--tune animation`, 0.0125 otherwise (120 frames against
+0.2: YUV 6:1:1 anime -0.67%, live action -5.91% at 0.17 / 0.025; then against those, anime -0.81%, live action -0.23%,
+luma within +1% on every source).
 
 `--screen auto`, the default, opens palettes and IntraBC frame by frame where a picture is screen content or halftone
 (Angel Beats -8.20%, Flash -4.79%), and leaves regular video as it is. Sources that open it encode 1.12-1.18x slower;
@@ -142,9 +155,34 @@ On with `--tune animation`, off otherwise: measured with `--real-trellis 0`, it 
 already chosen by real bits, so there `--rd-zero` adds only the choice to drop the whole block, and it still applies to the
 other blocks.
 
+`--skip-txfm 3 --cdef-skip 2` is the default. `--skip-txfm 1` codes an inter block with no residual where that costs less;
+`3` does the same except where the block coded with its residual has a chroma coefficient. `--cdef-skip 1` lets CDEF also
+filter such blocks, and `--cdef-skip 2` chooses that frame by frame (one stderr line a frame). 120 frames, 8 sources:
+PSNR-YUV -0.44%, SSIMULACRA2 -0.59%, no source worse than +0.07% ([the plan](docs/reports/2026-11-19-try-all-candidates-plan.md)).
+`--skip-txfm 0 --cdef-skip 0` gives the earlier default's bytes.
+`--near-opfl 1` turns on optical-flow refinement (`--opfl`) and offers every decided inter block NEAR_NEARMV with it,
+kept where the coder's rate and distortion say so. It is on by default, except under `--tune animation` and
+`--preset fast` (the user's ruling of 2026-11-28); `--near-opfl 0|1` on the command line wins. 120 frames 1080p q100-190,
+PSNR-YUV: 吉村 -0.98%, crowd_run -2.83%, park_joy -1.74%. One anime source measured worse with it (AIR +0.39% under
+`--tune animation`), so encode anime with `--tune animation`. `--tune film` and `--tune still` take it too (not measured).
+With `--skip-txfm 0` no block gets the offer (a stderr line counts them).
+`--interp-filter 1|2` are experiments, off by default (0, the default's bytes): `1` codes inter frames with the sharp
+filter, `2` picks the filter frame by frame; both lost.
+
+The per-frame deblocking search (`--deblock-search 1`) and a 1.4x lambda for the coded 64x64 trial (`X_TL`) are the
+default since 2026-11-22. 120 frames, 8 sources, PSNR-YUV / SSIMULACRA2: X_TL 1.4 -0.565 / -0.345%, the search on top
+of it -0.326 / -0.253% ([the plan](docs/reports/2026-11-19-try-all-candidates-plan.md)). `X_TL=1` with
+`--deblock-search 0` gives the earlier default's bytes.
+The RD pass trying every intra mode (`--rd-intra 1`) is the default too: on top of those two, PSNR-YUV -0.244%,
+SSIMULACRA2 -0.154%, live action -0.105%, for 1.75x the CPU. `--rd-intra 0` is the faster way back.
+
 `--preset max` ignores speed for quality and size: a 16-frame mini-GOP is coded both as one and as
-two of 8 and the better kept (`--gop-trial`), and live action gets a per-frame deblocking search
-(`--deblock-search`), and the RD pass tries every intra mode (`--rd-intra`). See [docs/design/2026-10-31-preset-max.md](docs/design/2026-10-31-preset-max.md).
+two of 8 and the better kept (`--gop-trial`). See [docs/design/2026-10-31-preset-max.md](docs/design/2026-10-31-preset-max.md).
+`--preset fast` is `--alt 0 --intra64-alt 0 --near-opfl 0` with chroma's bit weight raised to 0.185 (`--tune animation`) or 0.1,
+everything else the default's (on the first GPU the RD pass's share is `head`: each row goes to whichever side starts it
+first, the same bytes; `--device vulkan2` keeps 0), for a 1080p wall time at most v0.3.0's (its CPU time can be higher,
+AIR +18%) and luma no worse than v0.3.0's on any source
+([the plan](docs/reports/2026-11-19-try-all-candidates-plan.md)). Options given on the command line win over either preset.
 
 A target size takes two runs over the same input:
 
@@ -162,7 +200,7 @@ without a target size the output is the same bytes as one worker. With a target 
 one worker: sharing the size control between chunks came out further from the target (see
 [docs/design/2026-10-31-chunk-parallel.md](docs/design/2026-10-31-chunk-parallel.md)). `--memory-limit MB` (default 80%
 of the installed RAM) caps the memory: celv2enc then takes fewer workers, then turns off parallel B
-frames (the same bytes), then the GOP trial, each with a warning.
+frames (other bytes: every B frame then keeps a reference slot), then the GOP trial, each with a warning.
 
 To compare against AVM, run `scripts\bench_vs_avm.ps1 -Input clip.y4m -AvmBin <folder with
 avmenc.exe and avmdec.exe>`, then `python scripts\bdrate.py docs\reports\bench.csv`. The

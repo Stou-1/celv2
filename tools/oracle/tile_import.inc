@@ -193,22 +193,6 @@ void TileCoder::import_forward(const int16_t* res, int w, TX_SIZE tx, TX_TYPE pr
   else fwd_transform(res, w, tx, primary, out);
 }
 
-// decode_token_recon_block() for a block with skip_txfm: nothing coded, the states the decoder leaves.
-void TileCoder::import_skip_block(BLOCK_SIZE bsize, int plane_start, int plane_end) {
-  AV2_COMMON* const cm = cm_;
-  MACROBLOCKD* const xd = xd_;
-  MB_MODE_INFO* const mbmi = xd->mi[0];
-  av2_reset_entropy_context(xd, bsize, av2_num_planes(cm));
-  av2_init_txk_skip_array(cm, xd->mi_row, xd->mi_col, bsize, 1, xd->tree_type, &mbmi->chroma_ref_info, plane_start, plane_end);
-  if (is_cctx_enabled(cm, xd) && xd->is_chroma_ref) {
-    const struct macroblockd_plane* const pd = &xd->plane[AVM_PLANE_U];
-    const BLOCK_SIZE uv = get_mb_plane_block_size(xd, mbmi, AVM_PLANE_U, pd->subsampling_x, pd->subsampling_y);
-    int row_offset, col_offset;
-    get_chroma_mi_offsets(xd, &row_offset, &col_offset);
-    update_cctx_array(xd, 0, 0, row_offset, col_offset, get_vartx_max_txsize(xd, uv, AVM_PLANE_U), CCTX_NONE);
-  }
-}
-
 // t's levels and dequantized values into q and dq (zeroed), its end of block returned.
 int TileCoder::import_levels(const OracleTx* t, TX_SIZE tx, tran_low_t* q, tran_low_t* dq) const {
   std::memset(q, 0, sizeof(tran_low_t) * 1024);

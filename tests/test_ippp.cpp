@@ -284,9 +284,11 @@ static int bframes_bitexact() {
 static int bframe_group_matches_sequential() {
   const int w = 640, h = 360, groups = 2, nb = 3;
   auto src = [&](int d) { return scene_frame(w, h, 3 * d, d); };
-  std::vector<std::vector<uint8_t>> out[2];
-  std::vector<Frame420> recons[2];
-  for (int grouped = 0; grouped < 2; grouped++) {
+  // grouped 2: with on_final (W3: the last frame first, its state final before the others)
+  std::vector<std::vector<uint8_t>> out[3];
+  std::vector<Frame420> recons[3];
+  int finals = 0;
+  for (int grouped = 0; grouped < 3; grouped++) {
     SeqConfig c{w, h, 30, 1, 120};
     Pipeline pipe(c);
     out[grouped].push_back(pipe.encode(src(0), true));
@@ -305,7 +307,7 @@ static int bframe_group_matches_sequential() {
       if (grouped) {
         std::vector<const Frame420*> ptrs;
         for (const Frame420& f : frames) ptrs.push_back(&f);
-        bs = pipe.code_group(ptrs, specs, &rs);
+        bs = pipe.code_group(ptrs, specs, &rs, grouped == 2 ? std::function<void()>([&] { finals++; }) : nullptr);
       } else {
         for (int i = 0; i < nb; i++) bs.push_back(pipe.code(frames[i], specs[i])), rs.push_back(pipe.last_recon());
       }
@@ -325,6 +327,8 @@ static int bframe_group_matches_sequential() {
     }
   }
   CHECK(out[0] == out[1]);
+  CHECK(out[0] == out[2]);
+  CHECK_EQ(finals, groups);
   const auto dec = decode_frames(out[1]);
   CHECK_EQ(dec.size(), recons[1].size());
   for (size_t i = 0; i < dec.size(); i++) CHECK_EQ(first_diff(dec[i], recons[1][i]), std::string());

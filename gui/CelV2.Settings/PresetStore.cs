@@ -68,7 +68,8 @@ namespace CelV2.Settings
                     }
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
-                                          e is System.Runtime.Serialization.SerializationException)
+                                          e is System.Runtime.Serialization.SerializationException ||
+                                          e is System.Xml.XmlException)  // .NET 4.8's JSON reader: a zero-filled file
                 {
                     // shortcut: a corrupt or unreadable preset file is skipped silently, surface it in the UI if that matters
                 }

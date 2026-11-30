@@ -47,6 +47,8 @@ namespace CelV2.Runner
 
         // Video kbps of an IVF without the first frame of each sample (the keyframes there, rare in the
         // whole video). frames per sample n.
+        // shortcut: counts n frames a sample; right while only the last sample with frames is short (samples come in time
+        // order and end short only at the video's end, the later ones then empty and skipped); count each sample's frames if not.
         public static double KbpsWithoutSampleStarts(string ivf, int n, int fpsNum, int fpsDen)
         {
             var sizes = new List<long>();
@@ -70,6 +72,27 @@ namespace CelV2.Runner
             return bytes * 8.0 / 1000 / (frames * (double)fpsDen / fpsNum);
         }
 
+        // Copies the y4m sample at part onto o, streamed (a sample is up to ~30 megapixels a frame, 20 frames), its header
+        // line only when first. A sample with nothing after its header (an empty file, or no frame) adds nothing and
+        // returns false: one past the video's end (a 3-frame clip, or an MKV whose audio outlasts the video).
+        public static bool AppendSample(Stream o, string part, bool first)
+        {
+            using (var f = File.OpenRead(part))
+            {
+                var header = new MemoryStream();
+                int b;
+                while ((b = f.ReadByte()) >= 0)
+                {
+                    header.WriteByte((byte)b);
+                    if (b == '\n') break;
+                }
+                if (b < 0 || f.Position == f.Length) return false;
+                if (first) header.WriteTo(o);
+                f.CopyTo(o);
+                return true;
+            }
+        }
+
         // The qindex to encode with: settings' own unless that would make more video bits than the source
         // has (info.VideoBitRate; nothing is done when it is unknown). stage reports progress.
         public static int Pick(ToolPaths tools, string input, InputInfo info, EncodeSettings settings, CancellationToken cancel,
@@ -82,6 +105,7 @@ namespace CelV2.Runner
             try
             {
                 string samples = Path.Combine(dir, "samples.y4m");
+                bool none = true;  // no sample with frames yet: the first one that has them brings the header line
                 using (var o = File.Create(samples))
                     for (int k = 0; k < 3; k++)
                     {
@@ -95,11 +119,10 @@ namespace CelV2.Runner
                         var r = Proc.Capture(tools.Ffmpeg, a, cancel);
                         cancel.ThrowIfCancellationRequested();
                         if (r.ExitCode != 0 || !File.Exists(part)) throw new InvalidOperationException("見本の取り出しに失敗しました: " + Proc.Tail(r.Err, 3));
-                        byte[] d = File.ReadAllBytes(part);
-                        int skip = k == 0 ? 0 : Array.IndexOf(d, (byte)'\n') + 1;  // one y4m header
-                        o.Write(d, skip, d.Length - skip);
+                        if (AppendSample(o, part, none)) none = false;
                         File.Delete(part);
                     }
+                if (none) return settings.QIndex;  // the video ends before the first sample: nothing to measure (v0.3.0's trial of no frames passed)
                 string ivf = Path.Combine(dir, "trial.ivf");
                 Func<int, double> kbps = q =>
                 {
@@ -108,6 +131,7 @@ namespace CelV2.Runner
                     var s = settings.Clone();
                     s.QIndex = q;
                     s.TargetVmaf = 0;  // one qindex: what the trial measures
+                    s.MeasureTime = false;  // no --profile: its summary is only read from the real encode
                     var a = CommandBuilder.EncodeArgs(s, info, ivf).ToList();
                     a[a.IndexOf("-i") + 1] = samples;
                     var r = Proc.Capture(tools.CelV2enc, a, cancel);

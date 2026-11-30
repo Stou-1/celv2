@@ -1,4 +1,5 @@
 // Pipeline::sync_from: a pipeline that takes another's state codes the next frames as that one would.
+#include <chrono>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -112,6 +113,110 @@ int pipeline_fresh_at_keyframe() {
   return 0;
 }
 
+// CELV2_RD_SHARE=auto's controller (C17 step 2e): phases 8, 0, 8, 0 of 12 launches, then 8 only if each share-8 phase
+// beats the share-0 phase after it by 3%; launches past the 48 trials get 0 until the last trial is done.
+int rd_auto_phases() {
+  using C = RdAuto::Clock;
+  auto run = [](const double secs[4], int* pick) {  // a phase's launches 1 ms apart, the last one ending at secs
+    RdAuto a;
+    const C::time_point t = C::now();
+    for (int k = 0; k < RdAuto::kTrials; k++) {
+      int ticket = 0;
+      const int share = a.start(&ticket);
+      if (ticket != k || share != (k / RdAuto::kPhase % 2 ? 0 : 8)) return 1;
+      const int p = k / RdAuto::kPhase, i = k % RdAuto::kPhase;
+      const C::time_point base = t + std::chrono::seconds(p), t0 = base + std::chrono::milliseconds(i);
+      const C::time_point t1 = i + 1 < RdAuto::kPhase ? t0 : base + std::chrono::duration_cast<C::duration>(std::chrono::duration<double>(secs[p]));
+      if (k + 1 == RdAuto::kTrials) {
+        int t2 = 0;
+        if (a.start(&t2) != 0 || t2 != -1) return 1;  // all trials started, the last not done: 0, no ticket
+      }
+      if (a.finish(ticket, t0, t1) != (k + 1 == RdAuto::kTrials)) return 1;
+    }
+    int t3 = 0;
+    *pick = a.start(&t3);
+    return t3 != -1 || *pick != a.pick() ? 1 : 0;
+  };
+  int pick = -1;
+  const double gain[4] = {1.0, 1.04, 1.0, 1.04};  // share 8 4% faster in both pairs
+  CHECK_EQ(run(gain, &pick), 0);
+  CHECK_EQ(pick, 8);
+  const double one[4] = {1.0, 1.04, 1.0, 1.02};  // the second pair 2%
+  CHECK_EQ(run(one, &pick), 0);
+  CHECK_EQ(pick, 0);
+  const double loss[4] = {1.04, 1.0, 1.04, 1.0};
+  CHECK_EQ(run(loss, &pick), 0);
+  CHECK_EQ(pick, 0);
+  const double r[4] = {10.4, 10.0, 10.31, 10.0};
+  CHECK_EQ(RdAuto::decide(r), 8);
+  const double r2[4] = {10.4, 10.0, 10.29, 10.0};
+  CHECK_EQ(RdAuto::decide(r2), 0);
+  return 0;
+}
+
+// M7: a trial launch whose launch or collect failed gives its ticket back (RdAuto::abort): the next start() takes it
+// again, also once all 48 were started, with its phase's share, and the 48 finishes still end in a pick.
+int rd_auto_abort() {
+  RdAuto a;
+  int t = 0;
+  for (int k = 0; k < RdAuto::kTrials; k++) {
+    a.start(&t);
+    CHECK_EQ(t, k);
+  }
+  CHECK_EQ(a.start(&t), 0);
+  CHECK_EQ(t, -1);
+  a.abort(5);
+  CHECK_EQ(a.start(&t), 8);  // phase 0
+  CHECK_EQ(t, 5);
+  CHECK_EQ(a.start(&t), 0);
+  CHECK_EQ(t, -1);
+  const RdAuto::Clock::time_point t0 = RdAuto::Clock::now(), t1 = t0 + std::chrono::seconds(1);
+  for (int k = 0; k < RdAuto::kTrials; k++) CHECK_EQ(a.finish(k, t0, t1), k + 1 == RdAuto::kTrials);
+  CHECK(a.pick() >= 0);
+  return 0;
+}
+
+// CELV2_FS_GPU=auto (gpu_turn()): the fs auto's 48 trial launches on, off, on, off in inter frames only, the RD share's
+// auto held at 0 with no ticket until the fs auto has picked, then its own phases; 1 and 0 as set, without tickets.
+int fs_auto_turns() {
+  using C = RdAuto::Clock;
+  RdAuto fa, ra;
+  int ft = 0, rt = 0;
+  const C::time_point t = C::now();
+  int k = 0;
+  for (int launch = 0; k < RdAuto::kTrials; launch++) {
+    const bool inter = launch % 5 != 0;  // a key frame now and then: no fs ticket, the share still held
+    const GpuTurn g = gpu_turn(-1, true, inter, fa, &ft, -1, true, ra, &rt);
+    CHECK_EQ(g.share, 0);
+    CHECK_EQ(rt, -1);
+    if (!inter) {
+      CHECK(!g.fs && ft == -1);
+      continue;
+    }
+    CHECK_EQ(ft, k);
+    CHECK_EQ(g.fs, k / RdAuto::kPhase % 2 == 0);
+    const int p = k / RdAuto::kPhase;  // the on phases 4% faster
+    const double secs = p % 2 ? 1.04 : 1.0;
+    const C::time_point base = t + std::chrono::seconds(2 * p);
+    fa.finish(ft, base, k % RdAuto::kPhase + 1 < RdAuto::kPhase ? base : base + std::chrono::duration_cast<C::duration>(std::chrono::duration<double>(secs)));
+    k++;
+  }
+  CHECK_EQ(fa.pick(), 8);
+  GpuTurn g = gpu_turn(-1, true, true, fa, &ft, -1, true, ra, &rt);
+  CHECK(g.fs && ft == -1);
+  CHECK(g.share == 8 && rt == 0);  // the share's first trial
+  g = gpu_turn(-1, false, true, fa, &ft, -1, true, ra, &rt);  // no --alt w: no search, the share's trials go on
+  CHECK(!g.fs && ft == -1 && rt == 1);
+  RdAuto fb, rb;
+  g = gpu_turn(1, true, true, fb, &ft, 8, true, rb, &rt);
+  CHECK(g.fs && ft == -1 && g.share == 8 && rt == -1);
+  g = gpu_turn(0, true, true, fb, &ft, -1, true, rb, &rt);  // fs off: the share's auto runs at once
+  CHECK(!g.fs && ft == -1 && g.share == 8 && rt == 0);
+  g = gpu_turn(1, true, false, fb, &ft, -1, false, rb, &rt);  // a key frame; no share where it cannot run
+  CHECK(!g.fs && g.share == 0 && rt == -1);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -119,6 +224,9 @@ int main() {
   fails += RUN(pipeline_sync_codes_alike);
   fails += RUN(pipeline_qindex_offset);
   fails += RUN(pipeline_fresh_at_keyframe);
+  fails += RUN(rd_auto_phases);
+  fails += RUN(rd_auto_abort);
+  fails += RUN(fs_auto_turns);
   if (fails) std::fprintf(stderr, "%d test(s) failed\n", fails);
   return fails ? 1 : 0;
 }

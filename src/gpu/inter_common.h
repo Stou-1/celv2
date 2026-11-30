@@ -4,6 +4,7 @@
 // integer-pel MVs, cur(x, y) ~ ref(x + mvx, y + mvy). Level 0 is then refined to quarter pels
 // (me_refine), so the level-0 field and the inter costs use quarter-pel MVs.
 #pragma once
+#include <cstdlib>
 #include "gpu/intra_common.h"
 
 namespace celv2 {
@@ -47,9 +48,19 @@ constexpr int kMaxRefs = 7;    // AV2's INTER_REFS_PER_FRAME
 // Bits added to intra blocks of inter frames: their coded cost runs well above their SATD's (anime,
 // against CDEF alone: 10 / 16 / 24 / 40 bits gave -13.8 / -13.8 / -13.2 / -12.1% BD-rate at qindex
 // 45-180 and -6.7 / -8.0 / -9.1 / -10.2% at 30-75; scaling their SATD instead did worse).
-constexpr int kIntraInInterBits = 32;
+// 16 since cell 25i (celv2-bench\c25b, 120 frames q100-190 against 32: YUV -0.591%, Y -0.560%, SS2 -0.754%); 0 put am's
+// Y +3.2% at 33 frames. X_C25I overrides it (32 is the old default); the Vulkan finalize gets it by push constant.
+inline const int kIntraInInterBits = std::getenv("X_C25I") ? std::atoi(std::getenv("X_C25I")) : 16;
 // Bits charged for an inter block from reference r: the index is coded as a truncated unary code.
 CELV2_HD int inter_bits(int r) { return kInterBits + r; }
+// Bits of an MV difference component in 1/8 pels at quarter-pel precision: BlockWriter's estimate, and the RD pass's
+// in the MV-stack gate (docs/superpowers/specs/2026-11-15-mv-stack-price-design.md), so both rank an MV alike.
+CELV2_HD int mvd_comp_bits(int d) {
+  d = (d < 0 ? -d : d) / 2;
+  int b = 1;
+  for (; d; d >>= 1) b += 2;
+  return b;
+}
 // SAD added per pel of distance from the search centre: keeps the field smooth where SAD is flat,
 // so neighbouring blocks share MVs (tuned on anime clips: 2 and 8 were worse than 4).
 constexpr int kMePenalty = 4;

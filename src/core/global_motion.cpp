@@ -91,7 +91,7 @@ bool estimate_rotzoom(const uint8_t* cur, int cur_stride, const uint16_t* ref, i
                       const struct scale_factors* sf, WarpedMotionParams* wm) {
   // Threads only past 2 FHD frames of pixels: under that, starting them costs more than they save
   // (a 1080p estimate takes ~4 ms on one).
-  const size_t nt = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()),
+  const size_t nt = std::min<size_t>(static_cast<unsigned>(celv2::hw_threads()),
                                      static_cast<size_t>(w) * h / (2 * 1920 * 1080));
   int dw, dh;
   const std::vector<uint8_t> c = downscale(cur, cur_stride, w, h, nt, dw, dh);

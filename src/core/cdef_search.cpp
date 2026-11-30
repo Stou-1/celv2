@@ -1,5 +1,7 @@
 #include "core/cdef_search.h"
 
+#include "core/kernels.h"
+
 #include <immintrin.h>
 
 #include <algorithm>
@@ -174,7 +176,12 @@ int64_t min_sum(const int64_t* a, const int64_t* b, int n, int64_t stop) {
 
 }  // namespace
 
-std::vector<CdefPair> cdef_choose_set(const int64_t* err, int groups, double sse_per_bit, std::vector<int8_t>* index) {
+namespace kern {  // tests/checkasm
+int64_t cdef_min_sum(const int64_t* a, const int64_t* b, int n, int64_t stop) { return min_sum(a, b, n, stop); }
+}  // namespace kern
+
+std::vector<CdefPair> cdef_choose_set(const int64_t* err, int groups, double sse_per_bit, std::vector<int8_t>* index,
+                                      double* j_out) {
   constexpr int K = kCdefStrengths;
   auto e = [&](int g, int p, int s) { return err[(g * 2 + p) * K + s]; };
   // Candidates: the strengths that are some group's best, the most often first (12 luma, 6 chroma), the summed
@@ -269,6 +276,7 @@ std::vector<CdefPair> cdef_choose_set(const int64_t* err, int groups, double sse
     const double j = static_cast<double>(evaluate(&bits)) + sse_per_bit * bits;
     if (j < best_j) best_j = j, best_set = set;
   }
+  if (j_out) *j_out = best_j;
   if (best_set.empty()) return {};  // {(0,0)} alone is never kept: its J is off plus the header's bits
   set = best_set;
   double bits;

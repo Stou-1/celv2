@@ -84,8 +84,8 @@ void fill_sequence_params(const SeqConfig& c, SequenceHeader* s) {
   s->order_hint_info.order_hint_bits_minus_1 = 6;
   s->enable_bawp = 1;  // block-adaptive weighted prediction (BlockWriter::inter_block_mode_info())
   s->enable_drl_reorder = DRL_REORDER_DISABLED;
-  s->ref_frames = 8;
-  s->ref_frames_log2 = 3;
+  s->ref_frames = c.turns() > 7 ? 16 : 8;  // C4(B): SeqConfig::turns()
+  s->ref_frames_log2 = s->ref_frames == 16 ? 4 : 3;
   // The MV bank and 5 MV-stack candidates instead of 2: -1.2% BD-rate on anime A 1080p, -1.35% /
   // -0.8% on the anime clips (6 candidates: -1.1% on anime A). Temporal MVs: SeqConfig::tmv.
   s->enable_refmvbank = 1;
@@ -94,7 +94,10 @@ void fill_sequence_params(const SeqConfig& c, SequenceHeader* s) {
   if (celv2::oracle::level() >= 2) s->def_max_drl_bits = celv2::oracle::max_drl_bits();
 #endif
   s->def_max_bvp_drl_bits = MIN_MAX_IBC_DRL_BITS;
-  s->enable_opfl_refine = AVM_OPFL_REFINE_NONE;
+  // --opfl / --refinemv (spec R): optical flow SWITCHABLE (a use_optflow symbol a block), DMVR with
+  // its flag; off writes 0 (a 1 alone adds symbols).
+  s->enable_opfl_refine = c.opfl ? AVM_OPFL_REFINE_SWITCHABLE : AVM_OPFL_REFINE_NONE;
+  s->enable_refinemv = c.refinemv;
   // Screen content tools off, or (--screen) chosen per frame; integer MV defaults to "select".
   s->force_screen_content_tools = c.screen ? 2 : 0;
   s->force_integer_mv = 2;
@@ -114,7 +117,7 @@ void fill_sequence_params(const SeqConfig& c, SequenceHeader* s) {
   s->equal_ac_dc_q = 1;
   // Filter group: CDEF (not on blocks without residual) or no in-loop filter but deblocking.
   s->enable_cdef = c.cdef;
-  s->enable_cdef_on_skip_txfm = CDEF_ON_SKIP_TXFM_DISABLED;
+  s->enable_cdef_on_skip_txfm = c.cdef_skip == 2 ? CDEF_ON_SKIP_TXFM_ADAPTIVE : c.cdef_skip ? CDEF_ON_SKIP_TXFM_ALWAYS_ON : CDEF_ON_SKIP_TXFM_DISABLED;
   s->enable_restoration = c.lr;
   // Luma PC_WIENER, the nonseparable Wiener and SWITCHABLE (CodecState::restore() picks per frame and unit); chroma
   // the nonseparable Wiener with lr_uv, else nothing (PC_WIENER is never chroma's).
@@ -188,6 +191,7 @@ static void write_sequence_tools(const SequenceHeader* s, avm_write_bit_buffer* 
     avm_wb_write_bit(wb, s->enable_drl_reorder == DRL_REORDER_CONSTRAINT);
   avm_wb_write_bit(wb, s->enable_explicit_ref_frame_map);
   avm_wb_write_bit(wb, s->ref_frames != 8);
+  if (s->ref_frames != 8) avm_wb_write_literal(wb, s->ref_frames - 1, 4);  // the DPB size, explicit
   avm_wb_write_literal(wb, s->number_of_bits_for_lt_frame_id, 3);
   avm_wb_write_primitive_quniform(wb, MAX_MAX_DRL_BITS - MIN_MAX_DRL_BITS + 1,
                                   s->def_max_drl_bits - MIN_MAX_DRL_BITS);
@@ -253,10 +257,8 @@ static void write_sequence_tools(const SequenceHeader* s, avm_write_bit_buffer* 
   avm_wb_write_bit(wb, s->enable_ccso);
   if (s->enable_ccso) avm_wb_write_bit(wb, s->ccso_unit_matches_sb_size);
   avm_wb_write_bit(wb, s->enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_ALWAYS_ON);
-#ifdef CELV2_ORACLE
   if (s->enable_cdef_on_skip_txfm != CDEF_ON_SKIP_TXFM_ALWAYS_ON)
-#endif
-  avm_wb_write_bit(wb, s->enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_DISABLED);
+    avm_wb_write_bit(wb, s->enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_DISABLED);
   avm_wb_write_literal(wb, s->df_par_bits_minus2, 2);
   // Tile config.
   avm_wb_write_bit(wb, s->seq_tile_info_present_flag);

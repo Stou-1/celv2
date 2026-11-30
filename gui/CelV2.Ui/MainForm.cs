@@ -61,7 +61,11 @@ namespace CelV2.Ui
         readonly ComboBox presetBox = new ComboBox { Name = "presetBox", DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
         // celv2enc --tune, in TuneKind's order; kept when the preset changes.
         readonly ComboBox tuneBox = new ComboBox { Name = "tuneBox", DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
-        // 標準, or とても遅い: --preset max, speed ignored for the smallest file at the same quality.
+        // The default stays なし (user 2026-11-28); anime users are pointed at アニメ, which turns --near-opfl off.
+        public const string TuneTip = "アニメは 内容＝アニメ を選んでください（実写向けの圧縮ツールが自動で切れます）";
+        readonly ToolTip tips = new ToolTip();
+        // 速い: --preset fast, about v0.3.0's CPU time; 標準; とても遅い: --preset max, speed ignored for the smallest file at the same quality.
+        static readonly SpeedKind[] SpeedOrder = { SpeedKind.Fast, SpeedKind.Standard, SpeedKind.Slow }; // speedBox's items
         readonly ComboBox speedBox = new ComboBox { Name = "speedBox", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         // With サイズ指定 on: the preset's qindex is not used (pass 2 takes the size's); its other settings are.
         readonly Label targetSizeNote = new Label { Name = "targetSizeNote", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText };
@@ -103,8 +107,11 @@ namespace CelV2.Ui
             tuneBox.Items.AddRange(new object[] { "なし", "アニメ", "実写", "静止画多め" });
             tuneBox.SelectedIndex = (int)app.LastTune >= 0 && (int)app.LastTune < tuneBox.Items.Count ? (int)app.LastTune : 0;
             BuildLayout();
-            speedBox.Items.AddRange(new object[] { "標準", "とても遅い（小さく）" });
-            speedBox.SelectedIndex = app.LastMaxEffort ? 1 : 0;  // before ReloadPresets, which copies it into the settings
+            tips.SetToolTip(tuneBox, TuneTip);
+            Disposed += (a, b) => tips.Dispose();
+            speedBox.Items.AddRange(new object[] { "速い", "標準", "とても遅い（小さく）" });
+            int speedIndex = Array.IndexOf(SpeedOrder, app.LastSpeed);
+            speedBox.SelectedIndex = speedIndex >= 0 ? speedIndex : 1;  // before ReloadPresets, which copies it into the settings; else 標準
             ReloadPresets(app.LastPreset);
             ShowOutputFolder();
             UpdateButtons();
@@ -113,7 +120,7 @@ namespace CelV2.Ui
             pickButton.Click += (a, b) => PickFiles();
             presetBox.SelectedIndexChanged += (a, b) => OnPresetChanged();
             tuneBox.SelectedIndexChanged += (a, b) => { current.Tune = SelectedTune; app.LastTune = SelectedTune; SaveSettings(); };
-            speedBox.SelectedIndexChanged += (a, b) => { current.MaxEffort = MaxEffort; app.LastMaxEffort = MaxEffort; SaveSettings(); };
+            speedBox.SelectedIndexChanged += (a, b) => { current.Speed = Speed; app.LastSpeed = Speed; SaveSettings(); };
             targetSize.ValueChanged += (a, b) =>
             {
                 if (targetSize.Value > 0) targetVmaf.Value = 0;
@@ -146,7 +153,7 @@ namespace CelV2.Ui
 
         public IReadOnlyList<string> PresetNames { get { return presets.Select(p => p.Name).ToList(); } }
         public string SelectedPresetName { get { return presetBox.SelectedItem as string; } }
-        bool MaxEffort { get { return speedBox.SelectedIndex == 1; } }
+        SpeedKind Speed { get { return SpeedOrder[speedBox.SelectedIndex]; } }
         public EncodeSettings EncodeSettingsForTest { get { return current.Clone(); } }
         public TuneKind SelectedTune { get { return tuneBox.SelectedIndex > 0 ? (TuneKind)tuneBox.SelectedIndex : TuneKind.None; } }
         public bool IsBusy { get { return busy; } }
@@ -393,7 +400,7 @@ namespace CelV2.Ui
         void ApplyBoxes()
         {
             current.Tune = SelectedTune;
-            current.MaxEffort = MaxEffort;
+            current.Speed = Speed;
             current.TargetSizeMB = (double)targetSize.Value;
             current.TargetVmaf = (double)targetVmaf.Value;
         }
@@ -553,7 +560,7 @@ namespace CelV2.Ui
             nameBox.Enabled = !busy && Selected() != null;
             cancelButton.Enabled = busy;
             clearButton.Enabled = !busy;
-            presetBox.Enabled = tuneBox.Enabled = speedBox.Enabled = advancedButton.Enabled = outputButton.Enabled = outputResetButton.Enabled = pickButton.Enabled = !busy;
+            presetBox.Enabled = tuneBox.Enabled = speedBox.Enabled = targetSize.Enabled = targetVmaf.Enabled = advancedButton.Enabled = outputButton.Enabled = outputResetButton.Enabled = pickButton.Enabled = !busy;
         }
 
         // ---- the queue ----
@@ -597,6 +604,7 @@ namespace CelV2.Ui
                     {
                         var job = new EncodeJob(t, item.Path, item.Info, settings.Clone(), outFolder ?? System.IO.Path.GetDirectoryName(item.Path), null, item.OutputName);
                         job.FrameCoded += details.AddFrame;
+                        job.ProfileReady += details.SetProfile;
                         job.Progress += p =>
                         {
                             latest = p; // the window shows the newest value; older ones are dropped

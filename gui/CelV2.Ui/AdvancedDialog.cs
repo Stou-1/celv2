@@ -35,6 +35,11 @@ namespace CelV2.Ui
         readonly ComboBox workers = Combo("workers", "自動", "1", "2", "4");
         static readonly int[] WorkerCounts = { 0, 1, 2, 4 };  // workers' items as EncodeSettings.Workers
         readonly CheckBox lowPriority = Check("lowPriority", "ほかのソフトを優先する");
+        readonly CheckBox measureTime = Check("measureTime", "処理時間を測定する");
+        // The measured cost of 処理時間を測定する (CommandBuilder.ProfileLevel), for its tool tip.
+        public const string MeasureTimeTip = "CPU と GPU の処理時間を測り、終わりに内訳を詳細ウインドウに出します。出力は同じです。\n"
+                                             + "測定の分だけ遅くなります（1080p のアニメで CPU 時間 +24%、変換時間 約 +20%）。";
+        readonly ToolTip tips = new ToolTip();
         readonly ComboBox container = Combo("container", "MP4", "別ファイル");
         readonly NumericUpDown audioKbps = Num("audioKbps", 32, 512);
         readonly CheckBox heAac = Check("heAacV2", "HE-AACv2 に変換する");
@@ -79,7 +84,7 @@ namespace CelV2.Ui
             g = Page(tabs, "フレーム構成");
             AddRow(g, "キーフレーム間隔（枚）", keyInterval, Note("0 = 最初の1枚だけ"));
             AddRow(g, "場面の切り替わり", sceneCut, null);
-            AddRow(g, "B フレーム数", bframes, Note("-1 = 自動（参照 5 以上・qindex 100 以上で 7、ほかは 3）。0 = なし"));
+            AddRow(g, "B フレーム数", bframes, Note("-1 = 自動（参照 5 以上・qindex 100 以上で 15（静止の少ない所は 8）、ただしアニメは 7（とても遅いなら 15）。ほかは 3）。0 = なし"));
             AddRow(g, "参照フレーム数", refs, Note("0 = 標準（4）。多いほど小さく、少し遅い"));
             AddRow(g, "B フレームの qindex 差", bq, Note("標準 +16（B フレームを粗く）"));
             AddRow(g, "隠し参照フレームの qindex 差", aq, Note("標準 -16（参照される先を細かく）"));
@@ -98,6 +103,9 @@ namespace CelV2.Ui
             AddRow(g, "B フレームの並列処理", parallelB, Note("自動 = 4K の 2 倍の画素まで（速くなる範囲）"));
             AddRow(g, "場面ごとの並列", workers, Note("同時に変換する場面の数。自動 = 使えるメモリと CPU から"));
             AddRow(g, "CPU の優先度", lowPriority, Note("オン = 通常以下。変換中もほかのソフトが動きやすい"));
+            AddRow(g, "測定", measureTime, Note("オン = 終わりに処理時間の内訳を詳細ウインドウに出す。約 2 割遅くなる。出力は同じ"));
+            tips.SetToolTip(measureTime, MeasureTimeTip);
+            Disposed += (a, b) => tips.Dispose();
 
             g = Page(tabs, "出力");
             AddRow(g, "出力形式", container, Note("MP4 は MP4Box などが必要"));
@@ -138,6 +146,7 @@ namespace CelV2.Ui
             parallelB.SelectedIndex = InRange((int)s.ParallelB, parallelB);
             workers.SelectedIndex = Math.Max(0, Array.IndexOf(WorkerCounts, s.Workers));
             lowPriority.Checked = s.LowPriority;
+            measureTime.Checked = s.MeasureTime;
             container.SelectedIndex = InRange((int)s.Container, container);
             Set(audioKbps, s.AudioKbps);
             heAac.Checked = s.HeAacV2;
@@ -216,6 +225,7 @@ namespace CelV2.Ui
                 r.ParallelB = (ParallelMode)parallelB.SelectedIndex;
                 r.Workers = WorkerCounts[workers.SelectedIndex];
                 r.LowPriority = lowPriority.Checked;
+                r.MeasureTime = measureTime.Checked;
                 r.Container = (ContainerKind)container.SelectedIndex;
                 r.AudioKbps = (int)audioKbps.Value;
                 r.HeAacV2 = heAac.Checked;

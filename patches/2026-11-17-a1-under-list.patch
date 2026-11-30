@@ -1,0 +1,56 @@
+diff --git a/src/core/rd_pass.cpp b/src/core/rd_pass.cpp
+index 6f216cb..48e1efc 100644
+--- a/src/core/rd_pass.cpp
++++ b/src/core/rd_pass.cpp
+@@ -790,8 +790,7 @@ struct Pass {
+ #ifdef CELV2_MVS_GATE
+     // X_MVA1=1 (alt-trees design, kind p's A1): the leaf's trial is chosen by the priced J, and that trial's J with
+     // today's side bits goes up to square(), so the partition is chosen as without the price.
+-    static const bool a1 = std::getenv("X_MVA1") && *std::getenv("X_MVA1") == '1';
+-    if (a1 && p.mvs && out.inter && best < kInf) {
++    if (p.a1 && p.mvs && out.inter && best < kInf) {
+       const int64_t priced = inter_side(out, x, y, w, h, pred);
+       unpriced = true;
+       const int64_t plain = inter_side(out, x, y, w, h, pred);
+@@ -1166,6 +1165,10 @@ void rd_pass_sb(const Frame420& src, const std::vector<const Frame420*>& refs, i
+   for (const char k : p.alt_kinds) {
+     RdPassParams pa = p;
+     pa.alt_kinds.clear(), pa.intra64_alt = 0;
++    pa.mvs = nullptr, pa.stack_trials = false;  // the first run's price (X_MVS_IN, A1) is not the kinds'
++#ifdef CELV2_MVS_GATE
++    pa.a1 = false;
++#endif
+     switch (k) {
+       case 'r': pa.per_ref = true; break;
+       case 'c': pa.all_pairs = true; break;
+diff --git a/src/core/rd_pass.h b/src/core/rd_pass.h
+index bb5cb2a..fbe8b69 100644
+--- a/src/core/rd_pass.h
++++ b/src/core/rd_pass.h
+@@ -84,6 +84,7 @@ struct RdPassParams {
+   bool stack_trials = false;
+ #ifdef CELV2_MVS_GATE
+   const celv2::mvs::Grid* alt_mvs = nullptr;  // kind p's file form: X_MVS_IN's stacks (the first run then unpriced)
++  bool a1 = false;  // X_MVA1: the price inside the leaf only (block()'s choice priced, the J handed up unpriced)
+ #endif
+ };
+ 
+diff --git a/src/pipeline.cpp b/src/pipeline.cpp
+index 009bd5b..f607e9d 100644
+--- a/src/pipeline.cpp
++++ b/src/pipeline.cpp
+@@ -310,8 +310,12 @@ void Pipeline::collect(DecisionMap& dm, RowGate& gate, const Frame420& src, cons
+   p.bit_weight = rd_bit_weight(side != nullptr);
+ #ifdef CELV2_MVS_GATE
+   const std::unique_ptr<const celv2::mvs::Grid> mvs = refs.empty() ? nullptr : celv2::mvs::grid(stack_key);
+-  // --alt p: the stacks price the kind's own run; the first run is unpriced, as without X_MVS_IN.
+-  (cfg_.alt.find('p') != std::string::npos ? p.alt_mvs : p.mvs) = mvs.get();
++  // --alt p: the stacks price the kind's own run; the first run is unpriced, as without X_MVS_IN, except with X_MVA1
++  // (A1 under the kept list: the first tree A1's, kind p's tree as before).
++  const bool kind_p = cfg_.alt.find('p') != std::string::npos;
++  if (kind_p) p.alt_mvs = mvs.get();
++  p.a1 = std::getenv("X_MVA1") && *std::getenv("X_MVA1") == '1';
++  if (!kind_p || p.a1) p.mvs = mvs.get();
+   p.stack_trials = celv2::mvs::trials();
+ #endif
+   if (const char* e = std::getenv("X_RDB")) p.block_bits = std::atof(e);

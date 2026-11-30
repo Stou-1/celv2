@@ -18,7 +18,83 @@ namespace CelV2.Tests
             ("encode_details_new_pass_restarts_the_list", DetailsNewPass),
             ("encode_details_keeps_the_last_log_lines", DetailsKeepsLog),
             ("details_window_shows_the_frames", DetailsWindowShowsFrames),
+            ("profile_block_parsed_and_kept", ProfileBlockKept),
+            ("details_window_log_starts_over_each_run", DetailsLogEachRun),
         };
+
+        // The next encode in the queue: its log replaces the last one's in the box, even at the same line count (once
+        // left showing the last run's) or past it (once appended to it). An unchanged view is not copied again.
+        static void DetailsLogEachRun()
+        {
+            var d = new EncodeDetails();
+            using (var f = new DetailsForm(d))
+            {
+                var box = (TextBox)f.Controls.Find("logBox", true).Single();
+                Func<string> shown = () => string.Join("|", box.Text.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries));
+                d.Begin("A.mp4", 0, 24, 1);
+                foreach (string l in new[] { "A1", "A2", "A3" }) d.AddLog(l);
+                f.RefreshNow();
+                Check.Equal("A1|A2|A3", shown(), "run A");
+                d.Begin("B.mp4", 0, 24, 1);
+                foreach (string l in new[] { "B1", "B2", "B3" }) d.AddLog(l);
+                f.RefreshNow();
+                Check.Equal("B1|B2|B3", shown(), "run B, the same line count");
+                d.AddLog("B4");
+                f.RefreshNow();
+                Check.Equal("B1|B2|B3|B4", shown(), "run B goes on");
+                d.Begin("C.mp4", 0, 24, 1);
+                foreach (string l in new[] { "C1", "C2", "C3", "C4", "C5", "C6" }) d.AddLog(l);
+                f.RefreshNow();
+                Check.Equal("C1|C2|C3|C4|C5|C6", shown(), "run C, more lines");
+                d.Begin("D.mp4", 0, 24, 1);
+                f.RefreshNow();
+                Check.Equal("", box.Text, "run D, no lines yet");
+
+                long v = d.Version;
+                box.Text = "untouched" + Environment.NewLine;
+                f.RefreshNow();
+                Check.Equal(v, d.Version, "reading changes nothing");
+                Check.Equal("untouched", shown(), "an unchanged view is not shown again");
+                d.AddLog("D1");
+                f.RefreshNow();
+                Check.Equal("untouched|D1", shown(), "a change is");
+            }
+        }
+
+        // celv2enc --profile's summary: the lines from its begin marker to its end marker, whole; kept apart from the log's
+        // cap and shown in the window's own box (hidden without one).
+        static void ProfileBlockKept()
+        {
+            var p = new ProfileBlock();
+            Check.That(p.Add("celv2enc: profile: CPU 1.0 s") == null, "a detailed line is not the block");
+            Check.That(p.Add(ProfileBlock.BeginMarker) == null, "begun");
+            Check.That(p.Add("wall      1.0 s") == null && p.Add("  rd   12.0 %") == null, "inside");
+            var block = p.Add(ProfileBlock.EndMarker);
+            Check.That(block != null, "ended");
+            Check.Equal(4, block.Count, "markers and rows");
+            Check.Equal("  rd   12.0 %", block[2], "indent kept");
+            Check.That(p.Add("after") == null, "nothing after the end");
+            Check.That(new ProfileBlock().Add(ProfileBlock.EndMarker) == null, "an end alone is no block");
+
+            var d = new EncodeDetails();
+            d.Begin("a.mp4", 10, 30, 1);
+            using (var f = new DetailsForm(d))
+            {
+                f.Show();
+                f.RefreshNow();
+                var box = (TextBox)f.Controls.Find("profileBox", true).Single();
+                Check.That(!box.Visible, "hidden without a summary");
+                d.SetProfile(block);
+                for (int i = 0; i < EncodeDetails.MaxLogLines + 10; i++) d.AddLog("line " + i);
+                Check.Equal(4, d.Snapshot().Profile.Count, "kept past the log's cap");
+                f.RefreshNow();
+                Check.That(box.Visible, "shown");
+                Check.That(box.Text.Contains("wall      1.0 s") && box.Text.Contains(ProfileBlock.EndMarker), "box: " + box.Text);
+                f.Close();
+            }
+            d.Begin("b.mp4", 10, 30, 1);
+            Check.Equal(0, d.Snapshot().Profile.Count, "a new encode starts without one");
+        }
 
         static void ProgressLineReadsFields()
         {

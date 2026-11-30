@@ -169,7 +169,6 @@ public static const int kMaxBlockSize = 32;
 public static const int kMaxInterBlockSize = 64;
 public static const int kNumModes = 13;
 public static const int kPartBits = 2;
-public static const int kIntraInInterBits = 32;
 public static const int kMaxRefs = 7;
 public int mode_bits(int mode) { return mode == 0 ? 1 : mode < 4 ? 3 : 9; }
 public int inter_bits(int r) { return 3 + r; }  // kInterBits + r
@@ -243,6 +242,65 @@ public int dc_value(Plane s, int x, int y, int w, int h) {
   if (has_l)
     for (int i = 0; i < h; i++) { sum += s.at(y + i, x - 1); n++; }
   return n != 0 ? (sum + n / 2) / n : 128;
+}
+
+// ---- C17 step 2's rd_tx: the RD pass's luma prediction, sample for sample (core/rd_pass.cpp predict(),
+// core/residual.h average_into(), core/intra_block.h). No private table indexed at run time (scratch on the Arc
+// B50): the taps and angles by select chains.
+// subpel_tap(q, k), kSubpelTaps without the table.
+int rd_tap(int q, int k) {
+  if (q == 0) return k == 3 ? 128 : 0;
+  if (k == 0 || k == 7) return 0;
+  if (k == 1 || k == 6) return 2;
+  if (q == 2) return k == 3 || k == 4 ? 76 : -14;
+  const int m = q == 1 ? k : 7 - k;  // phase 3 is phase 1 mirrored
+  return m == 2 ? -14 : m == 3 ? 110 : m == 4 ? 38 : -10;
+}
+// subpel_px() by rd_tap(): every tap clamped to the plane.
+int rd_subpel(Plane s, int y, int x, int qy, int qx) {
+  int v = 0;
+  for (int i = 0; i < 8; i++) {
+    const int ty = rd_tap(qy, i);
+    if (ty == 0) continue;
+    int hsum = 0;
+    for (int j = 0; j < 8; j++) hsum += rd_tap(qx, j) * s.at(y + i - 3, x + j - 3);
+    v += ty * hsum;
+  }
+  v = (v + (1 << 13)) >> 14;
+  return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+// Quarter pels from an engine quarter-pel MV field as the CPU makes them: (int16_t)(2 c), 1/8 pel with its wrap
+// (gpu/decision_map.cpp), then / 2.
+public int rd_quarter(int c) { return (((c * 2) << 16) >> 16) / 2; }
+// predict()'s sample at (y, x) of r moved by (qy, qx) quarter pels: subpel_px() at (y + (qy >> 2), x + (qx >> 2))
+// with every tap clamped. A position inside the padded plane reads a kept phase plane, as Plane::at_q() (the
+// subpel kernel's values there); outside, at_q() would clamp the position first, another value, so the taps are
+// filtered; so are the phases a layout does not keep.
+public int rd_inter_px(Plane r, int y, int x, int qy, int qx) {
+  const int yy = y + (qy >> 2), xx = x + (qx >> 2), fy = qy & 3, fx = qx & 3;
+  if ((fy | fx) == 0) return r.at(yy, xx);
+  const uint64_t spacing = r.phase & kPhaseSpacing;  // 0: kPhasesOnDemand (or no phases)
+  const bool halves = (r.phase & kPhasesHalf) != 0;
+  if (yy < 0 || yy >= r.h || xx < 0 || xx >= r.w || spacing == 0 || (halves && ((fy | fx) & 1) != 0))
+    return rd_subpel(r, yy, xx, fy, fx);
+  Plane q = r;
+  q.p = r.p + uint64_t(halves ? (fy >> 1) * 2 + (fx >> 1) : fy * 4 + fx) * spacing;
+  return q.at(yy, xx);
+}
+// inter_cost()'s prediction of the sample at (y, x): from r0 moved by (qy0, qx0), averaged with r1's as
+// average_into() when comp (a second reference and min(w, h) >= 8: an 8x4 / 4x8 block predicts from r0 alone).
+public int rd_inter_pred(Plane r0, int qx0, int qy0, Plane r1, int qx1, int qy1, bool comp, int y, int x) {
+  int p = rd_inter_px(r0, y, x, qy0, qx0);
+  if (comp) p = (p + rd_inter_px(r1, y, x, qy1, qx1) + 1) >> 1;
+  return p;
+}
+// intra_pred_block()'s sample (i, j) of the w x h block at (x, y): dc (dc_value() of the block, once an item) for
+// DC, else intra_pred()'s value. A 32x32 part of a 64-size block takes the block's geometry and i, j in the block.
+public int rd_intra_px(Plane s, int x, int y, int w, int h, int mode, int dc, int i, int j) {
+  if (mode == 0) return dc;
+  if (mode < 7) return intra_pred(s, x, y, w, h, mode, i, j);
+  const int angle = mode == 7 ? 45 : mode == 8 ? 67 : mode == 9 ? 113 : mode == 10 ? 135 : mode == 11 ? 157 : 203;
+  return dir_pred(s, x, y, w, h, angle, i, j);
 }
 
 // ---- gpu/inter_common.h: inter candidates and compound costs.

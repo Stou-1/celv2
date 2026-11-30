@@ -1,6 +1,9 @@
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <string>
 
@@ -10,6 +13,16 @@
 #include "io/y4m.h"
 
 namespace fs = std::filesystem;
+
+// Bytes allocated by operator new (this test program's, for y4m_8_to_10_allocates_one_frame).
+static std::atomic<size_t> g_new_bytes{0};
+void* operator new(size_t n) {
+  g_new_bytes += n;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
 
 static std::string tmp(const char* name) { return (fs::temp_directory_path() / name).string(); }
 
@@ -82,6 +95,64 @@ static int y4m_rejects_unsupported() {
   return 0;
 }
 
+// Malformed W / H / F numbers: a runtime_error naming the field (was std::stoi's bare "invalid stoi argument", or for
+// F0:1 / F-1:1 / F30:0 no error until the sequence header).
+static int y4m_rejects_bad_header_numbers() {
+  for (const char* hdr : {"YUV4MPEG2 W16 H8 F0:1", "YUV4MPEG2 W16 H8 F-1:1", "YUV4MPEG2 W16 H8 F30:0", "YUV4MPEG2 W16 H8 F30",
+                          "YUV4MPEG2 W16 H8 F", "YUV4MPEG2 W16 H8 F:", "YUV4MPEG2 W16 H8 Fabc:1", "YUV4MPEG2 W16 H8 F30x:1",
+                          "YUV4MPEG2 W16 H8 F30:1:7", "YUV4MPEG2 W16 H8 F99999999999:1", "YUV4MPEG2 Wx H8 F30:1",
+                          "YUV4MPEG2 W16 H0 F30:1"}) {
+    write_raw_y4m(tmp("celv2_badhdr.y4m"), hdr, std::string(16 * 8 * 3 / 2, '\0'));
+    std::string msg = "no error";
+    try {
+      Y4mReader r(tmp("celv2_badhdr.y4m"));
+    } catch (const std::runtime_error& e) {
+      msg = e.what();
+    } catch (const std::exception& e) {
+      msg = std::string("not a runtime_error: ") + e.what();
+    }
+    if (msg.find("bad y4m header field") == std::string::npos) {
+      std::fprintf(stderr, "%s: %s\n", hdr, msg.c_str());
+      return 1;
+    }
+  }
+  // No F: 30 fps; a fractional rate as given.
+  write_raw_y4m(tmp("celv2_noF.y4m"), "YUV4MPEG2 W16 H8 C420jpeg", std::string(16 * 8 * 3 / 2, '\0'));
+  Y4mReader a(tmp("celv2_noF.y4m"));
+  CHECK_EQ(a.fps_num(), 30); CHECK_EQ(a.fps_den(), 1);
+  write_raw_y4m(tmp("celv2_ntsc.y4m"), "YUV4MPEG2 W16 H8 F30000:1001", std::string(16 * 8 * 3 / 2, '\0'));
+  Y4mReader b(tmp("celv2_ntsc.y4m"));
+  CHECK_EQ(b.fps_num(), 30000); CHECK_EQ(b.fps_den(), 1001);
+  return 0;
+}
+
+// An 8-bit file read for 10 bits: the samples shifted by 2, the 8-bit planes kept, and one frame's planes allocated
+// (4.5 bytes a pixel; 6 before, when an 8-bit frame was made and dropped per frame).
+static int y4m_8_to_10_allocates_one_frame() {
+  const int w = 64, h = 48;
+  std::string payload(w * h * 3 / 2, '\0');
+  for (size_t i = 0; i < payload.size(); i++) payload[i] = static_cast<char>(i * 7 % 251);
+  write_raw_y4m(tmp("celv2_8to10.y4m"), "YUV4MPEG2 W64 H48 F30:1 C420jpeg", payload);
+  Y4mReader r(tmp("celv2_8to10.y4m"));
+  r.set_bit_depth(10);
+  Frame420 g;
+  const size_t before = g_new_bytes;
+  CHECK(r.read(g));
+  const size_t bytes = g_new_bytes - before;
+  if (bytes >= 5u * w * h) {
+    std::fprintf(stderr, "read() allocated %zu bytes for a %dx%d frame\n", bytes, w, h);
+    return 1;
+  }
+  CHECK_EQ(g.bit_depth, 10);
+  CHECK_EQ(int(g.y[47 * w + 63]), int(static_cast<uint8_t>(payload[47 * w + 63])));
+  CHECK_EQ(int(g.v[23 * 32 + 31]), int(static_cast<uint8_t>(payload[w * h + 32 * 24 + 23 * 32 + 31])));
+  for (auto [p8, p16] : {std::pair{&g.y, &g.hy}, std::pair{&g.u, &g.hu}, std::pair{&g.v, &g.hv}}) {
+    CHECK_EQ(p8->size(), p16->size());
+    for (size_t i = 0; i < p8->size(); i++) CHECK_EQ(int((*p16)[i]), int((*p8)[i]) << 2);
+  }
+  return 0;
+}
+
 static int ivf_roundtrip() {
   const std::string p = tmp("celv2_rt.ivf");
   {
@@ -107,6 +178,8 @@ int main() {
   if (int r = y4m_roundtrip()) return r;
   if (int r = y4m_odd_size_chroma()) return r;
   if (int r = y4m_rejects_unsupported()) return r;
+  if (int r = y4m_rejects_bad_header_numbers()) return r;
+  if (int r = y4m_8_to_10_allocates_one_frame()) return r;
   if (int r = ivf_roundtrip()) return r;
   if (int r = installed_memory()) return r;
   return 0;

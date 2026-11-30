@@ -19,6 +19,7 @@ DecisionMap uniform_decision(int width, int height, int sb_size) {
 void RowGate::publish(int row) {
   {
     std::lock_guard<std::mutex> lk(m_);
+    if (ready_ == 0 && row >= 0) first_ready_ = std::chrono::steady_clock::now();
     if (row + 1 > ready_) ready_ = row + 1;
   }
   cv_.notify_all();

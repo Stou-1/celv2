@@ -15,7 +15,72 @@ namespace CelV2.Tests
             ("preset_missing_fields_get_defaults", PresetMissingFieldsGetDefaults),
             ("builtins_are_not_shared", BuiltinsAreNotShared),
             ("preset_same_file_found", PresetSameFileFound),
+            ("v030_preset_loads_without_measure_time", V030PresetLoads),
+            ("broken_preset_files_are_skipped", BrokenPresetsSkipped),
         };
+
+        // A zero-filled .json (a crash or power cut mid-write) threw XmlException out of .NET 4.8's JSON reader and
+        // stopped the GUI at start-up; it, garbage and an empty file are skipped like any corrupt preset. (A cut-off
+        // object is not among them: .NET 4.8's reader takes it as far as it goes.)
+        static void BrokenPresetsSkipped()
+        {
+            var dir = TempDir();
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(Path.Combine(dir, "zero.json"), new byte[512]);
+                File.WriteAllText(Path.Combine(dir, "garbage.json"), "not json");
+                File.WriteAllBytes(Path.Combine(dir, "empty.json"), new byte[0]);
+                new PresetStore(dir).Save(new Preset { Name = "ok", Settings = new EncodeSettings { QIndex = 99 } });
+                var all = new PresetStore(dir).LoadAll();
+                Check.Equal(4, all.Count, "the built-ins and the good one");
+                Check.Equal("ok", all[3].Name, "good one kept");
+                Throws<FormatException>(() => ProbeParser.Parse("\0\0\0\0"), "ffprobe output of NUL bytes");
+                var info = new InputInfo();
+                ProbeParser.ParseHdrMetadata("\0\0\0\0", info);
+                Check.That(info.MasteringDisplay == null && info.ContentLight == null, "HDR metadata of NUL bytes: none");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        }
+
+        static void Throws<T>(Action a, string what) where T : Exception
+        {
+            try { a(); }
+            catch (T) { return; }
+            throw new CheckFailure(what + ": expected " + typeof(T).Name);
+        }
+
+        // A preset saved by v0.3.0 (every field it wrote, no MeasureTime) loads as it was, 処理時間を測定する off; the new
+        // field saves and loads.
+        static void V030PresetLoads()
+        {
+            var dir = TempDir();
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "v030.json"),
+                    "{\"Name\":\"v030\",\"Settings\":{\"AQ\":-16,\"AudioKbps\":192,\"BFrames\":-1,\"BQ\":16,\"Cdef\":true,\"Container\":0," +
+                    "\"DeblockDelta\":2,\"Device\":0,\"DeviceArg\":\"auto\",\"Grain\":-1,\"HeAacKbps\":32,\"HeAacV2\":false,\"KQ\":0," +
+                    "\"KeepUnderSource\":true,\"KeyInterval\":0,\"LowPriority\":true,\"Output\":{\"CodedBitDepth\":10},\"ParallelB\":0," +
+                    "\"QIndex\":150,\"Refs\":7,\"SceneCut\":true,\"SizeCapPercent\":90,\"Speed\":2,\"TargetSizeMB\":0,\"TargetVmaf\":0," +
+                    "\"Threads\":0,\"TileRows\":0,\"Tiles\":0,\"Tune\":1,\"Workers\":0}}", new System.Text.UTF8Encoding(false));
+                var store = new PresetStore(dir);
+                var all = store.LoadAll();
+                Check.Equal(4, all.Count, "count");
+                var s = all[3].Settings;
+                Check.Equal(150, s.QIndex, "qindex");
+                Check.Equal(SpeedKind.Fast, s.Speed, "speed");
+                Check.Equal(TuneKind.Animation, s.Tune, "tune");
+                Check.That(s.LowPriority, "low priority kept");
+                Check.That(!s.MeasureTime, "measure time off");
+                Check.That(!CommandBuilder.EncodeArgs(s, new InputInfo { Width = 640, Height = 480, FpsNum = 24, FpsDen = 1, BitDepth = 8 }, "o.ivf").Contains("--profile"),
+                           "no --profile");
+                s.MeasureTime = true;
+                store.Save(new Preset { Name = "v030", Settings = s });
+                Check.That(new PresetStore(dir).LoadAll()[3].Settings.MeasureTime, "measure time saved");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        }
 
         // "a/b" is stored as a_b.json, the file of "a_b": saving it must see that preset.
         static void PresetSameFileFound()

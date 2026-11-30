@@ -127,6 +127,8 @@ void by_mode(const CcsoPlane& p, const F& f) {
 
 void ccso_apply_row(const CcsoPlane& p, int row) {
   int table[64 * 16];  // the offsets widened for the gathers
+  // by_mode()'s bound, checked before the table is filled: past 6 bands log2 it overruns.
+  if (p.max_band_log2 < 0 || p.max_band_log2 > 6) throw std::invalid_argument("ccso_apply_row: unsupported plane");
   const int n = 16 << p.max_band_log2;
   for (int k = 0; k < n; k++) table[k] = p.offset[k];
   by_mode(p, [&](auto sx, auto m) { row_blocks<sx.value, m.value>(p, row, table); });

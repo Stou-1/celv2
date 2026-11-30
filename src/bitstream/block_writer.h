@@ -8,6 +8,7 @@
 #include "bitstream/symbol_log.h"
 #include "gpu/decision_map.h"
 #include "state/codec_state.h"
+#include "core/mv_stack.h"
 
 extern "C" {
 #include "av2/common/txb_common.h"
@@ -79,6 +80,36 @@ class BlockWriter {
   void set_motion_field(MotionField f) { field_ = std::move(f); }
   // The CfL / MHCCP estimates' SATD factor: 1.2 from the source luma, 1 from the reconstruction (--cfl-rd).
   void set_cfl_factor(double f) { cfl_factor_ = f; }
+  // X_C1B_LOG (C1b sizing observer, plan b4d30e7 "C1's count", item 3; log only): the current block (set up as
+  // code_block_once() does before its mode info) as NEAR_NEARMV with the optical-flow refinement and no residual.
+  // For each pair: codable here (ok: and optical flow allowed under ocm, a copy of the frame's AV2_COMMON with it
+  // switchable); lists: NEAR_NEARMV's two single-reference lists (has_second_drl) each hold, within the DRL's reach, a
+  // MV that is neither the reference's global MV nor zero; stack: the pair's stack (the optical-flow form's one DRL
+  // index) holds such a pair. Into out (at most max): one candidate per DRL index of each ok pair, repeats dropped, its
+  // bits on the current CDFs from skip_mode to the DRL index (skip_txfm 1; the CDEF / CCSO / delta-q symbols count no
+  // bits in SymbolLog). Changes the block's state (the caller puts it back). Returns the candidates' count.
+  struct C1bPair {
+    int r0 = 0, r1 = 0;
+    bool ok = false, lists = false, stack = false;
+  };
+  // C1b (spec 2026-11-28): with ocm's optical flow not switchable (cell P) a candidate is NEAR_NEARMV with a DRL
+  // index into each reference's own list (drl, drl1); where the refinemv flag is switchable, both flags are candidates.
+  struct C1bCand {
+    int pair = 0, drl = 0, drl1 = 0, refine = 0;
+    bool opfl = true;  // NEAR_NEARMV_OPTFLOW, else NEAR_NEARMV
+    MV mv[2];
+    double bits = 0;
+  };
+  int c1b_candidates(const AV2_COMMON* ocm, C1bPair* pairs, int npairs, C1bCand* out, int max);
+  bool c1b_codable(int r0, int r1) const { return compound_codable(r0, r1); }
+  // X_C1B: the next block is coded as this candidate (its pair, mode, DRL indices, refinemv flag; null: as decided).
+  void set_c1b_offer(const C1bCand* c, int r0, int r1) { offer_ = c, offer_r0_ = r0, offer_r1_ = r1; }
+  // X_C1B=2 (cell B): a NEW_NEWMV / JOINT_NEWMV block's use_optflow forced to f where it is coded (-1: the RD chooser);
+  // last_opfl(): the last such block's use_optflow (-1: none coded), last_opfl_bits() that symbol's bits.
+  void set_opfl_force(int f) { opfl_force_ = f; }
+  int last_opfl() const { return last_opfl_; }
+  double last_opfl_bits() const { return last_opfl_bits_; }
+
   // read_intra_frame_mode_info() for a keyframe block (xd->mi[0] already set up).
   void intra_frame_mode_info(const BlockDecision& d);
   // read_inter_frame_mode_info() for a block of an inter frame.
@@ -94,6 +125,13 @@ class BlockWriter {
   // cul_level. cctx: the U block's cross-chroma rotation (coded after its type where CCTX is allowed).
   int coeffs(int plane, int blk_row, int blk_col, TX_SIZE tx_size, const tran_low_t* qcoeff,
              int eob, TX_TYPE tx_type = DCT_DCT, CctxType cctx = CCTX_NONE);
+  // --skip-txfm: the next inter blocks write skip_txfm 1 (no residual); coded_txbs(): transform blocks coded with levels
+  // (coded_uv_txbs(): chroma's alone);
+  // skip_txfm_bits(): the last inter block's skip_txfm 1 less its 0, in bits, on the CDF it was written with.
+  void set_skip_txfm(bool on) { skip_txfm_ = on; }
+  long long coded_txbs() const { return coded_txbs_; }
+  long long coded_uv_txbs() const { return coded_uv_txbs_; }
+  double skip_txfm_bits() const { return skip_txfm_bits_; }
 
  private:
   void intra_modes(const BlockDecision& d);
@@ -107,7 +145,8 @@ class BlockWriter {
   // Bits of coding the luma mode at index mode_idx of mbmi->y_intra_mode_list (context ctx).
   double luma_mode_bits(int mode_idx, int ctx) const;
   // The joint luma mode; with intra_rd_ also the reference line in rd_mrl_ / rd_multi_.
-  int search_luma_mode(int ctx);
+  // only (-1: none): the one mode searched, its angle deltas and lines (a 128 block, TileCoder::trial_128()'s mode).
+  int search_luma_mode(int ctx, int only = -1);
   // use_intrabc where the frame and the block allow IntraBC: ibc_ (choose_intrabc()'s) or 0.
   void use_intrabc(BLOCK_SIZE bsize);
   // Whether the intra decision d's block takes IntraBC (ibc_, with its vector and how it is coded).
@@ -167,6 +206,11 @@ class BlockWriter {
   UvCost uv_cost_;
   UvRd uv_rd_;
   RdCost rd_cost_;
+  int refine_flag_ = 0;  // the compound branch's refinemv flag, for inter_block_tail() where it is switchable
+  const C1bCand* offer_ = nullptr;
+  int offer_r0_ = 0, offer_r1_ = 0, opfl_force_ = -1, last_opfl_ = -1;
+  double last_opfl_bits_ = 0;
+  void c1b_offer_info(MV_REFERENCE_FRAME ref_frame, int16_t* inter_mode_ctx, int* pts0, int* pts0_inref);
   MotionField field_;
   // A warp-delta block's choice: warp_ref_idx k, warp_precision_idx p, steps d on the zoom and
   // rotation terms (index 0 only), the coded MV.
@@ -188,4 +232,17 @@ class BlockWriter {
     MV ref{};               // the predictor at drl, at integer precision
   } ibc_;
   int rd_mrl_ = 0, rd_multi_ = 0;
+ public:
+  // The MV-stack recorder (core/mv_stack.h): each inter-frame block coded writes its stacks into o (null: none).
+  void set_mv_stacks(celv2::mvs::Out* o) { mvs_out_ = o; }
+  celv2::mvs::Out* mv_stacks() const { return mvs_out_; }
+
+ private:
+  // The current block's stacks of every single reference into mvs_out_ and mvs_last_ (the coder's state kept).
+  void write_stacks();
+  celv2::mvs::Out* mvs_out_ = nullptr;
+  bool skip_txfm_ = false;
+  long long coded_txbs_ = 0, coded_uv_txbs_ = 0;
+  double skip_txfm_bits_ = 0;
+  int16_t mvs_last_[INTER_REFS_PER_FRAME][6][2] = {};  // [r][i] (row, col): checked against the coder's own stack
 };

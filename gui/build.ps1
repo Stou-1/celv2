@@ -3,7 +3,16 @@ $ErrorActionPreference = 'Stop'
 $gui = $PSScriptRoot
 $bin = Join-Path $gui 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
-$csc = 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\Roslyn\csc.exe'
+# Visual Studio: $env:CELV2_VS, else the newest install with the C++ x64 tools (vswhere), as package.ps1 and scripts\env.ps1.
+$vs = $env:CELV2_VS
+if (-not $vs) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path -LiteralPath $vswhere)) { Write-Host "vswhere.exe not found: set CELV2_VS"; exit 1 }
+    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+}
+if (-not $vs) { Write-Host 'Visual Studio with the C++ x64 tools not found: set CELV2_VS'; exit 1 }
+$csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+if (-not (Test-Path -LiteralPath $csc)) { Write-Host "csc.exe not found: $csc"; exit 1 }
 $fx = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
 
 function Build-Assembly($target, $out, $srcDir, $deps) {

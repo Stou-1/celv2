@@ -59,5 +59,39 @@ int tcq_vec(const int32_t* coeff, TX_SIZE t, int qindex, bool rd_zero, int32_t* 
 // The sums of a transform's cost from its levels (end of block `end` in scan order).
 TxCost sums(const int32_t* coeff, int64_t dropped, const int32_t* levels, int end, TX_SIZE t, int qindex, bool tcq,
             int32_t* dq = nullptr);
+// C2 (exact speedups, tests): sums() as it was before its vector error sum; and the number of X in [x0, x1) whose
+// candidates by tcq_vec()'s pre-pass differ from the scalar cands_of()'s at qindex.
+TxCost sums_ref(const int32_t* coeff, int64_t dropped, const int32_t* levels, int end, TX_SIZE t, int qindex, bool tcq,
+                int32_t* dq = nullptr);
+int64_t cands_mismatches(int qindex, int64_t x0, int64_t x1);
+
+// --- C17 step 2 (docs/superpowers/specs/2026-11-14-c17-step2-gpu-scoring-design.md, section 1): the GPU's reference.
+
+// Test counters of quant_cost_carried()'s rare branches, on paths below kInfV.
+struct CarriedHits {
+  int64_t tie[2] = {};       // odd == even at a pair's first (0: even taken) and second next state (1: odd taken)
+  int64_t second_even = 0;   // the second even candidate taken
+  int64_t restart = 0;       // --rd-zero: a path restarted
+  int64_t zero_win = 0, zero_tie = 0;  // --rd-zero: all zero won, all zero tied with the levels (the levels taken)
+};
+// quant_cost(tcq = true)'s (d, bits) by the Viterbi without traceback: each state carries its path's search cost, the
+// squared error less the squared coefficients of its stored levels and their bits. *flag: past the bounds where it
+// equals quant_cost() (a |coeff| >= 2^(20 - txs), or a winner at the Viterbi's infinity); (d, bits) are then 0 and
+// the caller scores with quant_cost().
+TxCost quant_cost_carried(const int32_t* coeff, int64_t dropped, TX_SIZE t, int qindex, bool rd_zero, bool* flag,
+                          CarriedHits* hits = nullptr);
+
+// The tables a GPU port of quant_cost_carried() uploads.
+struct TcqParams {
+  int32_t dqv, maxl_tcq;
+  int64_t lam_tcq, first;
+};
+TcqParams tcq_params(int qindex);
+int64_t level_bits512(int l);  // a level's bits (l >= 0)
+int64_t eob_bits512(int eob);  // the end of block's (eob 0..1024; 0: the all-zero flag)
+
+// dropped_energy()'s (rd_pass.cpp) last line from its integer sums, every operation on its own (volatile): what the
+// GPU computes in fp64.
+int64_t dropped_fp64(int64_t all, int64_t kept, double scale);
 
 }  // namespace celv2::rdi

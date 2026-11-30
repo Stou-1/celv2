@@ -17,8 +17,9 @@ namespace CelV2.Tests
         }
 
         [STAThread]
-        public static int Main()
+        public static int Main(string[] args)
         {
+            if (args.Length > 0) return RunnerTests.Stub(args);  // a stand-in tool for runner_cancel_ends_the_process_tree
             int failed = 0, total = 0, skipped = 0;
             foreach (var t in All())
             {

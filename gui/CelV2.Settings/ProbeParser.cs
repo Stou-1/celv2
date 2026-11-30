@@ -92,6 +92,7 @@ namespace CelV2.Settings
                     r = (ProbeFrames)ser.ReadObject(ms);
             }
             catch (SerializationException) { return; }
+            catch (System.Xml.XmlException) { return; }  // .NET 4.8's JSON reader on NUL bytes
             catch (ArgumentException) { return; }
             if (r == null || r.Frames == null || r.Frames.Length == 0 || r.Frames[0] == null || r.Frames[0].SideData == null) return;
             foreach (var d in r.Frames[0].SideData)
@@ -140,6 +141,7 @@ namespace CelV2.Settings
                     r = (ProbeResult)ser.ReadObject(ms);
             }
             catch (SerializationException e) { throw new FormatException("ffprobe output is not valid JSON: " + e.Message); }
+            catch (System.Xml.XmlException e) { throw new FormatException("ffprobe output is not valid JSON: " + e.Message); }
             catch (ArgumentException e) { throw new FormatException("ffprobe output is not valid JSON: " + e.Message); }
 
             ProbeStream v = null, a = null;
@@ -206,10 +208,11 @@ namespace CelV2.Settings
 
         static int DepthOf(ProbeStream v)
         {
-            var m = Regex.Match(v.PixFmt ?? "", @"(?:p0?|[a-z])(10|12)(?:le|be)?$");
+            // 14 and 16 bits too (yuv420p16le, gbrp14le, gray16le), else they went to 8-bit; nv12 / nv16 are 8-bit layouts.
+            var m = Regex.Match(v.PixFmt ?? "", @"^(?!nv\d).*?(?:p0?|[a-z])(10|12|14|16)(?:le|be)?$");
             if (m.Success) return int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             int b;
-            if (int.TryParse(v.BitsPerRawSample, NumberStyles.None, CultureInfo.InvariantCulture, out b) && (b == 10 || b == 12)) return b;
+            if (int.TryParse(v.BitsPerRawSample, NumberStyles.None, CultureInfo.InvariantCulture, out b) && (b == 10 || b == 12 || b == 14 || b == 16)) return b;
             return 8;
         }
     }

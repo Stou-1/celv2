@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <regex>
 #include <stdexcept>
 
@@ -39,17 +40,71 @@ std::wstring wide(const std::string& s) {
   return w;
 }
 
-// Runs the command line (UTF-8) with its stdout and stderr into out; the exit code (-1 if it cannot start).
-int run(const std::string& cmd, std::string& out) {
-  out.clear();
-  FILE* p = _wpopen(wide("\"" + cmd + " 2>&1\"").c_str(), L"rb");  // cmd.exe drops the outer quotes
-  if (!p) return -1;
-  char buf[4096];
-  for (size_t n; (n = std::fread(buf, 1, sizeof buf, p)) > 0;) out.append(buf, n);
-  return _pclose(p);
+// One argument as CommandLineToArgvW and the CRT read it back: quoted, backslashes doubled before a quote.
+std::wstring quote(const std::wstring& a) {
+  if (!a.empty() && a.find_first_of(L" \t\n\v\"") == std::wstring::npos) return a;
+  std::wstring q = L"\"";
+  for (size_t i = 0;; i++) {
+    size_t slashes = 0;
+    for (; i < a.size() && a[i] == L'\\'; i++) slashes++;
+    if (i == a.size()) {
+      q.append(2 * slashes, L'\\');
+      break;
+    }
+    q.append(a[i] == L'"' ? 2 * slashes + 1 : slashes, L'\\');
+    q += a[i];
+  }
+  return q + L"\"";
 }
 
-std::string quote(const std::string& s) { return "\"" + s + "\""; }
+struct Handle {
+  HANDLE h = nullptr;
+  ~Handle() {
+    if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  }
+};
+
+// Runs args[0] (UTF-8, found as CreateProcess finds it) with args[1..], no shell between, its stdout and stderr into
+// out and its stdin from NUL; the exit code (-1 if it cannot start). Only the pipe and NUL are inherited (probes of
+// other workers run at once).
+int run(const std::vector<std::string>& args, std::string& out) {
+  out.clear();
+  std::wstring line;
+  for (const std::string& a : args) line += (line.empty() ? L"" : L" ") + quote(wide(a));
+  SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+  Handle rd, wr, nul;
+  if (!CreatePipe(&rd.h, &wr.h, &sa, 0) || !SetHandleInformation(rd.h, HANDLE_FLAG_INHERIT, 0)) return -1;
+  nul.h = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+  if (nul.h == INVALID_HANDLE_VALUE) return -1;
+  HANDLE inherit[] = {wr.h, nul.h};
+  SIZE_T bytes = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+  std::vector<char> attr_mem(bytes);
+  const auto attr = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_mem.data());
+  if (!InitializeProcThreadAttributeList(attr, 1, 0, &bytes)) return -1;
+  struct Attr {
+    LPPROC_THREAD_ATTRIBUTE_LIST a;
+    ~Attr() { DeleteProcThreadAttributeList(a); }
+  } attr_guard{attr};
+  if (!UpdateProcThreadAttribute(attr, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr, nullptr))
+    return -1;
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = nul.h, si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = wr.h;
+  si.lpAttributeList = attr;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                      nullptr, nullptr, &si.StartupInfo, &pi))
+    return -1;
+  Handle process{pi.hProcess}, thread{pi.hThread};
+  CloseHandle(wr.h), wr.h = nullptr;  // the child's copy alone: the read ends when it exits
+  char buf[4096];
+  for (DWORD n; ReadFile(rd.h, buf, sizeof buf, &n, nullptr) && n > 0;) out.append(buf, n);
+  WaitForSingleObject(process.h, INFINITE);
+  DWORD code = 0;
+  return GetExitCodeProcess(process.h, &code) ? static_cast<int>(code) : -1;
+}
 
 }  // namespace
 
@@ -123,7 +178,7 @@ int vmaf_search(double target, int start, const std::function<double(int)>& vmaf
 
 bool ffmpeg_has_libvmaf(const std::string& ffmpeg) {
   std::string out;
-  return run(quote(ffmpeg) + " -nostdin -hide_banner -filters", out) == 0 && out.find(" libvmaf ") != std::string::npos;
+  return run({ffmpeg, "-nostdin", "-hide_banner", "-filters"}, out) == 0 && out.find(" libvmaf ") != std::string::npos;
 }
 
 double ffmpeg_vmaf(const std::string& ffmpeg, const std::vector<const Frame420*>& src,
@@ -145,21 +200,22 @@ double ffmpeg_vmaf(const std::string& ffmpeg, const std::vector<const Frame420*>
     }
   } cleanup{ref_path, dis_path};
   auto write = [&](const std::filesystem::path& path, const std::function<std::vector<uint8_t>(size_t)>& payload) {
-    FILE* f = _wfopen(path.wstring().c_str(), L"wb");
+    // closed if payload throws, so that cleanup can remove it
+    std::unique_ptr<FILE, int (*)(FILE*)> f(_wfopen(path.wstring().c_str(), L"wb"), std::fclose);
     if (!f) throw std::runtime_error("cannot write " + path.u8string());
-    bool ok = std::fwrite(header.data(), 1, header.size(), f) == header.size();
+    bool ok = std::fwrite(header.data(), 1, header.size(), f.get()) == header.size();
     for (size_t i = 0; ok && i < src.size(); i++) {
       const std::vector<uint8_t> b = payload(i);
-      ok = std::fwrite("FRAME\n", 1, 6, f) == 6 && std::fwrite(b.data(), 1, b.size(), f) == b.size();
+      ok = std::fwrite("FRAME\n", 1, 6, f.get()) == 6 && std::fwrite(b.data(), 1, b.size(), f.get()) == b.size();
     }
-    if (std::fclose(f) != 0 || !ok) throw std::runtime_error("writing " + path.u8string() + " failed (disk full?)");
+    if (std::fclose(f.release()) != 0 || !ok) throw std::runtime_error("writing " + path.u8string() + " failed (disk full?)");
   };
   write(ref_path, [&](size_t i) { return write_y4m_frame_bytes(*src[i]); });
   write(dis_path, [&](size_t i) { return recon[i]; });
   std::string out;
-  const std::string cmd = quote(ffmpeg) + " -nostdin -hide_banner -nostats -i " + quote(dis_path.u8string()) + " -i " +
-                          quote(ref_path.u8string()) + " -lavfi \"[0:v][1:v]libvmaf=n_threads=8\" -f null -";
-  const int rc = run(cmd, out);
+  const int rc = run({ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-i", dis_path.u8string(), "-i", ref_path.u8string(),
+                      "-lavfi", "[0:v][1:v]libvmaf=n_threads=8", "-f", "null", "-"},
+                     out);
   std::smatch m;
   if (rc != 0 || !std::regex_search(out, m, std::regex(R"(VMAF score: ([0-9.]+))")))
     throw std::runtime_error("ffmpeg's VMAF failed (exit " + std::to_string(rc) + "): " +

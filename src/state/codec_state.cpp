@@ -7,6 +7,7 @@
 #include "core/ccso_apply.h"
 #include "core/ccso_search.h"
 #include "core/cdef_search.h"
+#include "core/kernels.h"
 #include "core/profile.h"
 #include "core/threads.h"
 #include "core/wiener_sums.h"
@@ -168,6 +169,11 @@ int64_t block_sse(const uint16_t* f, int bs, const S* o, int os) {
 
 }  // namespace
 
+namespace celv2::kern {  // tests/checkasm
+int64_t block_sse(const uint16_t* f, int bs, const uint8_t* o, int os) { return ::block_sse(f, bs, o, os); }
+int64_t block_sse(const uint16_t* f, int bs, const uint16_t* o, int os) { return ::block_sse(f, bs, o, os); }
+}  // namespace celv2::kern
+
 CodecState::CodecState(const SeqConfig& c) : cfg_(c) {
   c.validate();
   init_tables_once();
@@ -293,6 +299,10 @@ CodecState::~CodecState() {
   for (auto& w : rows_) free_worker(*w);
   for (AVxWorker& w : lf_workers_) avm_get_worker_interface()->end(&w);
   av2_loop_filter_dealloc(&lf_sync_);
+  for (DbCand& d : db_) {
+    for (AVxWorker& w : d.workers) avm_get_worker_interface()->end(&w);
+    av2_loop_filter_dealloc(&d.sync);
+  }
   av2_loop_restoration_dealloc(&lr_sync_, static_cast<int>(lf_workers_.size()));
   if (cdef_workers_) av2_free_cdef_buffers(cm_, &cdef_worker_, &cdef_sync_, cdef_workers_);
   av2_free_cdef_sync(&cdef_sync_);
@@ -332,7 +342,7 @@ void snap_sb_dq(std::vector<int>& sb_dq, int width, int height, int coded_sb_px)
     }
 }
 
-void CodecState::copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s) {
+void CodecState::copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s, bool fine) {
   const YV12_BUFFER_CONFIG keep_buf = d->buf;
   const auto keep_raw = d->raw_frame_buffer;
   MV_REF* const keep_mvs = d->mvs;
@@ -361,9 +371,10 @@ void CodecState::copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s) {
                                nullptr, false))
     throw std::runtime_error("failed to allocate frame buffer");
   if (d->buf.frame_size != s->buf.frame_size) throw std::runtime_error("sync: frame buffers differ in layout");
-  // In parts on several threads (16K: 0.4 GB a frame), 8 MB a thread at least.
+  // In parts on several threads (16K: 0.4 GB a frame), 8 MB a thread at least; fine: 1 MB (1080p in about 7, the
+  // parallel chain spec's b2).
   const size_t size = s->buf.frame_size;
-  const int n = static_cast<int>(std::max<size_t>(1, std::min<size_t>(16, size >> 23)));
+  const int n = static_cast<int>(std::max<size_t>(1, std::min<size_t>(16, size >> (fine ? 20 : 23))));
   auto part = [&](int k) {
     std::memcpy(d->buf.buffer_alloc + size * k / n, s->buf.buffer_alloc + size * k / n, size * (k + 1) / n - size * k / n);
   };
@@ -375,7 +386,7 @@ void CodecState::copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s) {
   d->buf.max_height = s->buf.max_height;
 }
 
-void CodecState::sync_refs_from(const CodecState& o) {
+void CodecState::sync_refs_from(const CodecState& o, bool fine) {
   const AV2_COMMON* const ocm = o.cm_;
   RefCntBuffer* map[REF_FRAMES] = {};
   bool taken[FRAME_BUFFERS] = {};
@@ -396,7 +407,7 @@ void CodecState::sync_refs_from(const CodecState& o) {
     int k = 0;
     while (k < FRAME_BUFFERS && taken[k]) k++;
     if (k == FRAME_BUFFERS) throw std::runtime_error("sync: no free frame buffer");
-    copy_frame_buffer(&pool_->frame_bufs[k], s);
+    copy_frame_buffer(&pool_->frame_bufs[k], s, fine);
     gen_[k]++;  // a new frame here: states mirroring this one must copy it again
     mirror_of_[k] = s, mirror_gen_[k] = gen_of(s);
     map[i] = &pool_->frame_bufs[k], taken[k] = true;
@@ -478,7 +489,8 @@ void CodecState::begin_frame(const FrameSpec& spec) {
   // keyframe does. The display order hint of a frame is derived from the shown frames in the slots
   // (hidden ones do not count); with only hidden ones left it would restart at the 7-bit order
   // hint every 128 frames.
-  const int all = (1 << seq->ref_frames) - 1, turns = (1 << cfg_.refs) - 1;
+  const int nturns = cfg_.turns();  // cfg_.refs but under C4(B)
+  const int all = (1 << seq->ref_frames) - 1, turns = (1 << nturns) - 1;
   if (key) {
     since_key_ = 0;
     cf->refresh_frame_flags = all;
@@ -487,9 +499,9 @@ void CodecState::begin_frame(const FrameSpec& spec) {
     // The turn whose frame is the earliest in display order (the turns' order where display order is
     // coding order). A mini-GOP's hidden anchor and mids took the previous anchor's slot by turns before
     // its leaves, the frames next to it, were coded (the improvement candidates' C4(A)).
-    int slot = since_key_ % cfg_.refs;
+    int slot = since_key_ % nturns;
     auto hint = [&](int i) { return cm->ref_frame_map[i] ? static_cast<long long>(cm->ref_frame_map[i]->display_order_hint) : -1; };
-    for (int i = 0; i < cfg_.refs; i++)
+    for (int i = 0; i < nturns; i++)
       if (hint(i) < hint(slot)) slot = i;
     cf->refresh_frame_flags = (1 << slot) | (spec.shown ? all & ~turns : 0);
   } else {
@@ -571,7 +583,7 @@ void CodecState::begin_frame(const FrameSpec& spec) {
     f->fr_mv_precision = MV_PRECISION_QTR_PEL;      // header bit 1
     f->most_probable_fr_mv_precision = f->fr_mv_precision;
     f->use_pb_mv_precision = seq->enable_flex_mvres;
-    f->interp_filter = EIGHTTAP_REGULAR;  // not switchable, literal 0
+    f->interp_filter = cfg_.interp_filter == 1 ? MULTITAP_SHARP : EIGHTTAP_REGULAR;  // not switchable (--interp-filter)
 #ifdef CELV2_ORACLE
     if (celv2::oracle::level() >= 2) {
       const OracleFrame& o = celv2::oracle::frame(spec.display)->head;
@@ -848,54 +860,95 @@ void CodecState::begin_tile(int t) {
   av2_reset_loop_restoration(xd, 0, num_planes, num_filter_classes);
 }
 
-void CodecState::pick_deblock(const Frame420& src) {
+namespace {
+
+constexpr int kDeblockDeltas[5] = {-4, -2, 0, 2, 4};  // pick_deblock()'s candidates, in the order ties go
+
+void set_deblock_delta(loopfilter* lf, int dd) {
+  lf->delta_q_luma[0] = lf->delta_q_luma[1] = lf->delta_side_luma[0] = lf->delta_side_luma[1] = dd;
+  lf->delta_q_u = lf->delta_q_v = lf->delta_side_u = lf->delta_side_v = dd;
+}
+
+uint8_t* align64(uint8_t* p) { return p + ((64 - reinterpret_cast<uintptr_t>(p) % 64) % 64); }
+
+// Squared error of a deblocked frame against src, by rows of luma (and the chroma rows under them). A sum of integers
+// below 2^53, so exact in any number of bands.
+double deblock_sse(const YV12_BUFFER_CONFIG& b, const Frame420& src) {
+  const bool high = src.bit_depth > 8;
+  const int cw = (src.width + 1) / 2, ch = (src.height + 1) / 2;
+  const int bands = std::max(1, std::min(celv2::hw_threads(), ch / 16));
+  std::vector<double> part(bands, 0);
+  celv2::parallel(bands, [&](int k) {
+    double e = 0;
+    auto add = [&](const uint16_t* r, auto s, int n) {
+      for (int c = 0; c < n; c++) e += static_cast<double>(r[c] - s[c]) * (r[c] - s[c]);
+    };
+    for (int r = ch * k / bands; r < ch * (k + 1) / bands; r++) {
+      for (int rr = 2 * r; rr < std::min(2 * r + 2, src.height); rr++) {
+        const uint16_t* const y = b.y_buffer + static_cast<size_t>(rr) * b.y_stride;
+        const size_t at = static_cast<size_t>(rr) * src.stride_y();
+        high ? add(y, src.hy.data() + at, src.width) : add(y, src.y.data() + at, src.width);
+      }
+      const size_t at = static_cast<size_t>(r) * src.stride_uv();
+      const uint16_t* const u = b.u_buffer + static_cast<size_t>(r) * b.uv_stride;
+      const uint16_t* const v = b.v_buffer + static_cast<size_t>(r) * b.uv_stride;
+      high ? add(u, src.hu.data() + at, cw) : add(u, src.u.data() + at, cw);
+      high ? add(v, src.hv.data() + at, cw) : add(v, src.v.data() + at, cw);
+    }
+    part[k] = e;
+  });
+  double t = 0;
+  for (double e : part) t += e;
+  return t;
+}
+
+}  // namespace
+
+bool CodecState::pick_deblock(const Frame420& src) {
+  AV2_COMMON* const cm = cm_;
+  make_lf_workers();
+  if (!par_deblock_ || lf_workers_.size() < 2) {
+    set_deblock_delta(&cm->lf, pick_deblock_serial(src));
+    return false;
+  }
+  const int k = pick_deblock_par(src);
+  YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
+  const uint8_t* const win = align64(db_[k].buf.data());
+  // CELV2_DB_CHECK=1: the serial search too, and its winner, frame and lf_info must be the parallel one's.
+  static const bool check = [] {
+    const char* const e = std::getenv("CELV2_DB_CHECK");
+    return e && *e && *e != '0';
+  }();
+  if (check) {
+    const int dd = pick_deblock_serial(src);
+    set_deblock_delta(&cm->lf, dd);
+    deblock();
+    if (dd != kDeblockDeltas[k] || std::memcmp(b.buffer_alloc, win, b.frame_size) ||
+        std::memcmp(&cm->lf_info, &db_[k].cm->lf_info, sizeof(cm->lf_info)))
+      throw std::runtime_error("CELV2_DB_CHECK: the parallel deblocking search differs from the serial one");
+    std::fprintf(stderr, "celv2: db check: offset %d, the same\n", dd);
+    return true;
+  }
+  set_deblock_delta(&cm->lf, kDeblockDeltas[k]);
+  av2_loop_filter_frame_init(cm, 0, av2_num_planes(cm));  // cm->lf_info as deblock() leaves it
+  std::memcpy(b.buffer_alloc, win, b.frame_size);
+  return true;
+}
+
+int CodecState::pick_deblock_serial(const Frame420& src) {
   AV2_COMMON* const cm = cm_;
   YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
   deblock_keep_.assign(b.buffer_alloc, b.buffer_alloc + b.frame_size);
-  const bool high = src.bit_depth > 8;
-  const int cw = (src.width + 1) / 2, ch = (src.height + 1) / 2;
-  // Squared error of the deblocked frame against src, by rows of luma (and the chroma rows under them).
-  auto sse = [&] {
-    const int bands = std::max(1, std::min(static_cast<int>(std::thread::hardware_concurrency()), ch / 16));
-    std::vector<double> part(bands, 0);
-    celv2::parallel(bands, [&](int k) {
-      double e = 0;
-      auto add = [&](const uint16_t* r, auto s, int n) {
-        for (int c = 0; c < n; c++) e += static_cast<double>(r[c] - s[c]) * (r[c] - s[c]);
-      };
-      for (int r = ch * k / bands; r < ch * (k + 1) / bands; r++) {
-        for (int rr = 2 * r; rr < std::min(2 * r + 2, src.height); rr++) {
-          const uint16_t* const y = b.y_buffer + static_cast<size_t>(rr) * b.y_stride;
-          const size_t at = static_cast<size_t>(rr) * src.stride_y();
-          high ? add(y, src.hy.data() + at, src.width) : add(y, src.y.data() + at, src.width);
-        }
-        const size_t at = static_cast<size_t>(r) * src.stride_uv();
-        const uint16_t* const u = b.u_buffer + static_cast<size_t>(r) * b.uv_stride;
-        const uint16_t* const v = b.v_buffer + static_cast<size_t>(r) * b.uv_stride;
-        high ? add(u, src.hu.data() + at, cw) : add(u, src.u.data() + at, cw);
-        high ? add(v, src.hv.data() + at, cw) : add(v, src.v.data() + at, cw);
-      }
-      part[k] = e;
-    });
-    double t = 0;
-    for (double e : part) t += e;
-    return t;
-  };
-  loopfilter* const lf = &cm->lf;
-  auto set = [&](int dd) {
-    lf->delta_q_luma[0] = lf->delta_q_luma[1] = lf->delta_side_luma[0] = lf->delta_side_luma[1] = dd;
-    lf->delta_q_u = lf->delta_q_v = lf->delta_side_u = lf->delta_side_v = dd;
-  };
   int best = 0;
   double best_e = 0;
-  for (int dd : {-4, -2, 0, 2, 4}) {
-    set(dd);
+  for (int dd : kDeblockDeltas) {
+    set_deblock_delta(&cm->lf, dd);
     deblock();
-    const double e = sse();
-    if (dd == -4 || e < best_e) best = dd, best_e = e;
+    const double e = deblock_sse(b, src);
+    if (dd == kDeblockDeltas[0] || e < best_e) best = dd, best_e = e;
     std::memcpy(b.buffer_alloc, deblock_keep_.data(), deblock_keep_.size());
   }
-  set(best);
+  return best;
 }
 
 namespace {
@@ -926,34 +979,99 @@ struct WorkersScope {
   uint64_t before;
 };
 
+// n AVM workers, the last to run on the calling thread (no thread of its own).
+void start_workers(std::vector<AVxWorker>& ws, int n) {
+  const AVxWorkerInterface* const wi = avm_get_worker_interface();
+  ws.resize(n);
+  for (int i = 0; i < n; i++) {
+    wi->init(&ws[i]);
+    ws[i].thread_name = "celv2 deblock";
+    if (i + 1 < n && !wi->reset(&ws[i])) {
+      for (int k = 0; k < i; k++) wi->end(&ws[k]);
+      ws.clear();
+      throw std::runtime_error("deblocking thread creation failed");
+    }
+  }
+}
+
 }  // namespace
 
-void CodecState::deblock() {
-  celv2::StageScope prof(celv2::Stage::Deblock);
+void CodecState::warm() {
+  make_lf_workers();
+  const SequenceHeader* const seq = &cm_->seq_params;
+  // The frame buffers a copy holds at most (every slot's frame and the one coded), allocated and written once: the
+  // first sync_refs_from() into them takes no page faults.
+  for (int k = 0; k < std::min(seq->ref_frames + 1, FRAME_BUFFERS); k++) {
+    RefCntBuffer* const b = &pool_->frame_bufs[k];
+    ensure_mv_buffer(b, cm_);
+    if (avm_realloc_frame_buffer(&b->buf, cm_->width, cm_->height, seq->subsampling_x, seq->subsampling_y,
+                                 AVM_DEC_BORDER_IN_PIXELS, cm_->features.byte_alignment, &b->raw_frame_buffer, nullptr,
+                                 nullptr, false))
+      throw std::runtime_error("failed to allocate frame buffer");
+    std::memset(b->buf.buffer_alloc, 0, b->buf.frame_size);
+  }
+}
+
+void CodecState::make_lf_workers() {
   AV2_COMMON* const cm = cm_;
   if (lf_workers_.empty()) {
     // One thread per superblock row at most; --threads caps it like the tile threads.
     const int sb_rows = (cm->mi_params.mi_rows + cm->mib_size - 1) >> cm->mib_size_log2;
-    const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    const int cores = std::max(1, celv2::hw_threads());
     const int n = std::max(1, std::min(sb_rows, cfg_.threads > 0 ? cfg_.threads : cores));
-    const AVxWorkerInterface* const wi = avm_get_worker_interface();
-    lf_workers_.resize(n);
-    for (int i = 0; i < n; i++) {
-      wi->init(&lf_workers_[i]);
-      lf_workers_[i].thread_name = "celv2 deblock";
-      if (i + 1 < n && !wi->reset(&lf_workers_[i])) {
-        for (int k = 0; k < i; k++) wi->end(&lf_workers_[k]);
-        lf_workers_.clear();
-        throw std::runtime_error("deblocking thread creation failed");
-      }
-    }
+    start_workers(lf_workers_, n);
   }
+}
+
+void CodecState::deblock() {
+  celv2::StageScope prof(celv2::Stage::Deblock);
+  AV2_COMMON* const cm = cm_;
+  make_lf_workers();
   WorkersScope avm_workers(celv2::Stage::Deblock, lf_workers_);
   if (lf_workers_.size() == 1)
     av2_loop_filter_frame(&cm->cur_frame->buf, cm, tiles_[0].xd, 0, av2_num_planes(cm), 0);
   else
     av2_loop_filter_frame_mt(&cm->cur_frame->buf, cm, tiles_[0].xd, 0, av2_num_planes(cm), 0,
                              lf_workers_.data(), static_cast<int>(lf_workers_.size()), &lf_sync_);
+}
+
+int CodecState::pick_deblock_par(const Frame420& src) {
+  celv2::StageScope prof(celv2::Stage::Deblock);
+  AV2_COMMON* const cm = cm_;
+  const YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
+  // Workers per candidate: max(2, n/3) of deblock()'s n; CELV2_DB_W sets it (the spec's M3).
+  static const int env_w = [] {
+    const char* const e = std::getenv("CELV2_DB_W");
+    return e && *e ? std::max(1, std::atoi(e)) : 0;
+  }();
+  const int w = env_w ? env_w : std::max(2, static_cast<int>(lf_workers_.size()) / 3);
+  double e[5];
+  celv2::parallel(5, [&](int k) {
+    DbCand& d = db_[k];
+    if (d.workers.empty()) start_workers(d.workers, w);
+    if (!d.cm) d.cm = std::make_unique<AV2_COMMON>();
+    *d.cm = *cm;  // shallow: av2_loop_filter_frame_mt() writes only lf_info of it, reads the rest
+    set_deblock_delta(&d.cm->lf, kDeblockDeltas[k]);
+    d.buf.resize(b.frame_size + 63);
+    uint8_t* const base = align64(d.buf.data());
+    std::memcpy(base, b.buffer_alloc, b.frame_size);
+    YV12_BUFFER_CONFIG v = b;  // the same layout over the copy
+    v.buffer_alloc = base;
+    for (uint16_t*& p : v.buffers) {
+      const uint8_t* const q = reinterpret_cast<const uint8_t*>(p);
+      if (q >= b.buffer_alloc && q < b.buffer_alloc + b.frame_size) p = reinterpret_cast<uint16_t*>(base + (q - b.buffer_alloc));
+    }
+    {
+      WorkersScope avm_workers(celv2::Stage::Deblock, d.workers);
+      av2_loop_filter_frame_mt(&v, d.cm.get(), tiles_[0].xd, 0, av2_num_planes(cm), 0, d.workers.data(),
+                               static_cast<int>(d.workers.size()), &d.sync);
+    }
+    e[k] = deblock_sse(v, src);
+  });
+  int best = 0;
+  for (int k = 1; k < 5; k++)
+    if (e[k] < e[best]) best = k;  // ties to the earlier candidate, as the serial search
+  return best;
 }
 
 void CodecState::cdef(const Frame420& src, double sse_per_bit) {
@@ -973,21 +1091,29 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
   std::vector<MB_MODE_INFO*> heads;  // each group's MB_MODE_INFO
   std::vector<int> unit_group(static_cast<size_t>(nvfb) * nhfb, -1);  // -1: not filtered
   auto head = [&](int fbr, int fbc) { return mi->mi_grid_base[fbr * MI_SIZE_64X64 * mi->mi_stride + fbc * MI_SIZE_64X64]; };
+  // --cdef-skip 1: the sequence filters skip_txfm blocks too, and every unit's first block reads an index. 2: the
+  // frame bit is chosen below by J both ways; the search runs as 1 (every unit, every 8x8), its errors split by 8x8.
+  const bool adaptive = cm->seq_params.enable_cdef_on_skip_txfm == CDEF_ON_SKIP_TXFM_ADAPTIVE;
+  ci->cdef_on_skip_txfm_frame_enable = cm->seq_params.enable_cdef_on_skip_txfm != CDEF_ON_SKIP_TXFM_DISABLED;
+  std::vector<bool> has_res(static_cast<size_t>(nvfb) * nhfb);  // the unit codes a residual (frame bit 0's units)
   for (int fbr = 0; fbr < nvfb; fbr++)
     for (int fbc = 0; fbc < nhfb; fbc++) {
-      bool coded = false;
-      for (int r = fbr * MI_SIZE_64X64; r < std::min(mi->mi_rows, (fbr + 1) * MI_SIZE_64X64) && !coded; r++)
+      bool res = false;
+      for (int r = fbr * MI_SIZE_64X64; r < std::min(mi->mi_rows, (fbr + 1) * MI_SIZE_64X64) && !res &&
+                                        (adaptive || !ci->cdef_on_skip_txfm_frame_enable); r++)
         for (int c = fbc * MI_SIZE_64X64; c < std::min(mi->mi_cols, (fbc + 1) * MI_SIZE_64X64); c++)
           if (!mi->mi_grid_base[r * mi->mi_stride + c]->skip_txfm[PLANE_TYPE_Y]) {
-            coded = true;
+            res = true;
             break;
           }
+      has_res[fbr * nhfb + fbc] = res;
+      const bool coded = ci->cdef_on_skip_txfm_frame_enable || res;
       // the block covering this unit started in the unit to the left or above
       const bool left = fbc && head(fbr, fbc) == head(fbr, fbc - 1);
       const bool above = fbr && head(fbr, fbc) == head(fbr - 1, fbc);
       // read_cdef() would write -1 into the shared head midway; the decoder's order is not simulated.
-      if ((left && coded != (unit_group[fbr * nhfb + fbc - 1] >= 0)) ||
-          (above && coded != (unit_group[(fbr - 1) * nhfb + fbc] >= 0)))
+      if ((adaptive || !ci->cdef_on_skip_txfm_frame_enable) &&
+          ((left && res != has_res[fbr * nhfb + fbc - 1]) || (above && res != has_res[(fbr - 1) * nhfb + fbc])))
         throw std::logic_error("cdef: a block spanning 64x64 units codes a residual in only some of them");
       head(fbr, fbc)->cdef_strength = coded ? 0 : -1;
       if (!coded) continue;
@@ -997,7 +1123,6 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
       units.push_back(fbr * nhfb + fbc);
     }
   ci->cdef_frame_enable = 0;
-  ci->cdef_on_skip_txfm_frame_enable = 0;
   ci->nb_cdef_strengths = 1;
   ci->cdef_damping = std::min(6, 3 + (cfg_.qindex_8bit(cm->quant_params.base_qindex) >> 6));
   if (units.empty()) return;
@@ -1007,9 +1132,10 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
   // from them (celv2::cdef_choose_set()). Then the damping on at most kSample of the units.
   constexpr int kSample = 128;
   constexpr int kStrengths = CDEF_PRI_STRENGTHS * CDEF_SEC_STRENGTHS;
-  const size_t step = (units.size() + kSample - 1) / kSample;
+  // --cdef-skip 2: every unit's directions kept (step 1 here), the damping's sample taken once the frame bit is chosen
+  size_t step = adaptive ? 1 : (units.size() + kSample - 1) / kSample;
   const YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
-  const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+  const int cores = std::max(1, celv2::hw_threads());
   // One unit a thread at least (the sums are integers: the same at any split).
   const int nt = std::max(1, std::min({cores, cfg_.threads > 0 ? cfg_.threads : cores,
                                        static_cast<int>((units.size() + step - 1) / step)}));
@@ -1018,6 +1144,8 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
   for (int d = 3; d <= 6; d++)
     if (d != damping) others.push_back(d);
   std::vector<std::array<int64_t, 2 * kStrengths>> err(units.size());  // per unit: luma, then chroma
+  // --cdef-skip 2: err holds the 8x8s that are not skip (is_8x8_block_skip(), common/cdef.c), skip_err the skip ones
+  std::vector<std::array<int64_t, 2 * kStrengths>> skip_err(adaptive ? units.size() : 0);
   std::vector<std::array<int64_t, 2 * kStrengths>> sse(others.size() * nt);  // the damping pass: by damping and thread
   std::vector<celv2::CdefPair> pair_of(units.size());
   // The sampled units' luma directions from the first pass, for the damping pass (they do not depend on the damping).
@@ -1037,6 +1165,14 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
       const int count = av2_cdef_compute_sb_list(cm, mi, fbr * MI_SIZE_64X64, fbc * MI_SIZE_64X64,
                                                  dlist, BLOCK_64X64, MAX_MB_PLANE);
       if (!count) continue;
+      // --cdef-skip 2's split: is_8x8_block_skip() of common/cdef.c (static there), the 8x8's four mi all skip_txfm
+      bool skip8[MI_SIZE_64X64 * MI_SIZE_64X64] = {};
+      for (int i = 0; adaptive && !sum && i < count; i++) {
+        MB_MODE_INFO* const* const g =
+            mi->mi_grid_base + (fbr * MI_SIZE_64X64 + dlist[i].by * 2) * mi->mi_stride + fbc * MI_SIZE_64X64 + dlist[i].bx * 2;
+        skip8[i] = g[0]->skip_txfm[PLANE_TYPE_Y] && g[1]->skip_txfm[PLANE_TYPE_Y] &&
+                   g[mi->mi_stride]->skip_txfm[PLANE_TYPE_Y] && g[mi->mi_stride + 1]->skip_txfm[PLANE_TYPE_Y];
+      }
       int dirinit = 0;
       Dirs& saved = sampled_dirs[k / step];
       if (sum) {
@@ -1121,6 +1257,7 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
             const int by = y0 + dlist[i].by * bs, bx = x0 + dlist[i].bx * bs;
             const int bh = std::min(bs, vh - by), bw = std::min(bs, vw - bx);
             if (bh <= 0 || bw <= 0) continue;
+            int64_t* const a = skip8[i] ? &skip_err[k][p ? kStrengths : 0] : acc;
             const uint16_t* const in = &blk[dlist[i].by * bs * CDEF_BSTRIDE + dlist[i].bx * bs];
             const size_t o = static_cast<size_t>(by) * os + bx;
             if (p && dlist[i].chroma_lossless) {  // copied, at every strength
@@ -1130,11 +1267,11 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
                   const int d = in[r * CDEF_BSTRIDE + c] - (org16 ? org16[o + r * os + c] : org8[o + r * os + c]);
                   e += d * d;
                 }
-              for (int s = 0; s < kStrengths; s++) acc[s] += e;
+              for (int s = 0; s < kStrengths; s++) a[s] += e;
               continue;
             }
             celv2::cdef_block_errors(in, p == 0, dir[dlist[i].by][dlist[i].bx], var[dlist[i].by][dlist[i].bx], dmp,
-                                     cm->seq_params.bit_depth - 8, org16 ? org16 + o : nullptr, org8 + o, os, bw, bh, acc);
+                                     cm->seq_params.bit_depth - 8, org16 ? org16 + o : nullptr, org8 + o, os, bw, bh, a);
           }
           continue;
         }
@@ -1151,12 +1288,63 @@ void CodecState::cdef(const Frame420& src, double sse_per_bit) {
     }
   };
   celv2::parallel(nt, [&](int t) { search(t, 1, damping, nullptr); });
-  const int groups = static_cast<int>(heads.size());
+  int groups = static_cast<int>(heads.size());
   std::vector<int64_t> gerr(static_cast<size_t>(groups) * 2 * kStrengths, 0);
   for (size_t k = 0; k < units.size(); k++)
-    for (int i = 0; i < 2 * kStrengths; i++) gerr[static_cast<size_t>(unit_group[units[k]]) * 2 * kStrengths + i] += err[k][i];
+    for (int i = 0; i < 2 * kStrengths; i++)
+      gerr[static_cast<size_t>(unit_group[units[k]]) * 2 * kStrengths + i] += err[k][i] + (adaptive ? skip_err[k][i] : 0);
   std::vector<int8_t> index;
-  const std::vector<celv2::CdefPair> set = celv2::cdef_choose_set(gerr.data(), groups, sse_per_bit, &index);
+  double j1 = 0;
+  std::vector<celv2::CdefPair> set = celv2::cdef_choose_set(gerr.data(), groups, sse_per_bit, &index, &j1);
+  if (adaptive) {
+    // --cdef-skip 2. J1 above: every unit, every 8x8 filtered. J0: the units with a residual and their 8x8s that are
+    // not skip; the skip 8x8s left as deblocked (their error at strength 0, pri 0 sec 0). A block over several units is
+    // one group either way (all its units have a residual or none), so bit 0's groups are bit 1's with a residual.
+    std::vector<int> g0(groups, -1);
+    int groups0 = 0;
+    for (size_t k = 0; k < units.size(); k++)
+      if (has_res[units[k]] && g0[unit_group[units[k]]] < 0) g0[unit_group[units[k]]] = groups0++;
+    std::vector<int64_t> gerr0(static_cast<size_t>(groups0) * 2 * kStrengths, 0);
+    int64_t unfiltered = 0;
+    for (size_t k = 0; k < units.size(); k++) {
+      unfiltered += skip_err[k][0] + skip_err[k][kStrengths];
+      if (has_res[units[k]])
+        for (int i = 0; i < 2 * kStrengths; i++) gerr0[static_cast<size_t>(g0[unit_group[units[k]]]) * 2 * kStrengths + i] += err[k][i];
+    }
+    std::vector<int8_t> index0;
+    double j0 = 0;
+    std::vector<celv2::CdefPair> set0;
+    if (groups0) set0 = celv2::cdef_choose_set(gerr0.data(), groups0, sse_per_bit, &index0, &j0);
+    j0 += static_cast<double>(unfiltered);
+    const bool bit = j1 < j0;  // a tie takes 0
+    ci->cdef_on_skip_txfm_frame_enable = bit;
+    if (const char* e = std::getenv("CELV2_GOP_LOG"); e && *e && *e != '0')
+      std::fprintf(stderr, "celv2enc: cdef-skip frame %d qindex %d bit %d cdef %d j0 %.0f j1 %.0f\n",
+                   static_cast<int>(cm->current_frame.display_order_hint), cm->quant_params.base_qindex, bit,
+                   !(bit ? set : set0).empty(), j0, j1);
+    // The winner's units, errors, groups and sampled directions (the first pass kept every unit's: step 1).
+    std::vector<size_t> keep;
+    for (size_t k = 0; k < units.size(); k++)
+      if (bit || has_res[units[k]]) keep.push_back(k);
+    if (bit) {
+      for (size_t k = 0; k < units.size(); k++)
+        for (int i = 0; i < 2 * kStrengths; i++) err[k][i] += skip_err[k][i];
+    } else {
+      std::vector<MB_MODE_INFO*> heads0(groups0);
+      for (int g = 0; g < groups; g++)
+        if (g0[g] >= 0) heads0[g0[g]] = heads[g];
+        else heads[g]->cdef_strength = -1;  // no residual: not filtered, no index
+      for (size_t n = 0; n < keep.size(); n++) units[n] = units[keep[n]], err[n] = err[keep[n]];
+      units.resize(keep.size()), err.resize(keep.size()), pair_of.resize(keep.size());
+      for (int& g : unit_group)
+        if (g >= 0) g = g0[g];
+      heads = std::move(heads0), groups = groups0, set = std::move(set0), index = std::move(index0);
+    }
+    step = std::max<size_t>(1, (units.size() + kSample - 1) / kSample);  // no unit left: set is empty, returned below
+    std::vector<Dirs> dirs((units.size() + step - 1) / step);
+    for (size_t n = 0; n < dirs.size(); n++) dirs[n] = sampled_dirs[keep[n * step]];
+    sampled_dirs = std::move(dirs);
+  }
   if (set.empty()) return;
   for (int g = 0; g < groups; g++) heads[g]->cdef_strength = index[g];
   for (size_t k = 0; k < units.size(); k++) pair_of[k] = set[index[unit_group[units[k]]]];
@@ -1228,7 +1416,7 @@ void CodecState::ccso(const Frame420& src, std::vector<uint16_t>& luma, double s
   CcsoInfo* const ci = &cm->ccso_info;
   const YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
   const int stride = b.y_width + 2 * CCSO_PADDING_SIZE;
-  const int threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+  const int threads = std::max(1, celv2::hw_threads());
   // The planes' searches at once (each one's counting is on its own threads; 1080p chroma has one).
   CcsoChoice choice[3];
   std::optional<celv2::WallScope> wall(celv2::Wall::FCcsoSearch);
@@ -1379,7 +1567,7 @@ void CodecState::apply_ccso(const std::vector<uint16_t>& luma) {
   // A thread per million samples or so: starting threads costs more than 1080p's filtering saves.
   int64_t samples = 0;
   for (int p = 0; p < 3; p++) samples += static_cast<int64_t>(planes[p].w) * planes[p].h * (rows[p] > 0);
-  const int threads = static_cast<int>(std::clamp<int64_t>(samples >> 20, 1, std::min<int64_t>(std::thread::hardware_concurrency(), tasks)));
+  const int threads = static_cast<int>(std::clamp<int64_t>(samples >> 20, 1, std::min<int64_t>(celv2::hw_threads(), tasks)));
   std::atomic<int> next{0};
   celv2::parallel(threads, [&](int) {
     for (int t; (t = next.fetch_add(1)) < tasks;) {
@@ -2537,7 +2725,7 @@ void CodecState::copy_recon(Frame420& dst) const {
   const AV2_COMMON* const cm = cm_;
   const YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
   const int cw = (dst.width + 1) / 2, ch = (dst.height + 1) / 2;
-  const int bands = std::max(1, std::min(static_cast<int>(std::thread::hardware_concurrency()), ch / 32));
+  const int bands = std::max(1, std::min(celv2::hw_threads(), ch / 32));
   const int shift = dst.bit_depth - 8;
   auto copy_band = [&](int k) {
     auto row = [&](std::vector<uint8_t>& p8, std::vector<uint16_t>& p16, size_t at, const uint16_t* s, int n) {
@@ -2573,8 +2761,7 @@ void CodecState::end_frame(const Frame420& src, double sse_per_bit) {
   if (own_filters) {
   if (cm->lf.apply_deblocking_filter[0] || cm->lf.apply_deblocking_filter[1]) {
     celv2::WallScope wall(celv2::Wall::FDeblock);
-    if (cfg_.deblock_search) pick_deblock(src);
-    deblock();
+    if (!(cfg_.deblock_search && pick_deblock(src))) deblock();  // CELV2_PAR's c: the search's winner, deblocked
   }
 
   // av2_decode_tg_tiles_and_wrapup(): CCSO reads the deblocked luma, before CDEF.
@@ -2589,7 +2776,7 @@ void CodecState::end_frame(const Frame420& src, double sse_per_bit) {
     const int d = CCSO_PADDING_SIZE, w = b.y_width, h = b.y_height, stride = w + 2 * d;
     ccso_luma.resize(static_cast<size_t>(stride) * (h + 2 * d));
     auto row = [&](int r) { return &ccso_luma[static_cast<size_t>(r + d) * stride]; };
-    const int bands = std::max(1, std::min(static_cast<int>(std::thread::hardware_concurrency()), h / 32));
+    const int bands = std::max(1, std::min(celv2::hw_threads(), h / 32));
     celv2::parallel(bands, [&](int k) {
       const int r0 = h * k / bands, r1 = h * (k + 1) / bands;
       for (int r = r0; r < r1; r++) {
@@ -2615,8 +2802,15 @@ void CodecState::end_frame(const Frame420& src, double sse_per_bit) {
     restore(src, optimized, sse_per_bit);
   }
   }
+  // update_frame_buffers(): a keyframe refreshing several slots is kept in the first only, the others emptied. Holding
+  // it in all of them was harmless while a shown frame took the slots above the turns in every mini-GOP; --leaf-slot 0
+  // left it in the shown slot after its turn went, which the decoders no longer had (md 25 frames: AVM, dav2d failed).
+  int first_slot = -1;
+  const bool one_slot = av2_frame_clears_multiple_inserted_in_one(cm->current_frame.refresh_frame_flags,
+                                                                  cm->current_frame.frame_type, &first_slot);
   for (int i = 0; i < REF_FRAMES; i++)
-    if (cm->current_frame.refresh_frame_flags & (1 << i)) cm->ref_frame_map[i] = cm->cur_frame;
+    if (cm->current_frame.refresh_frame_flags & (1 << i))
+      cm->ref_frame_map[i] = av2_skip_reference_buffer_update(one_slot, i, first_slot) ? nullptr : cm->cur_frame;
 
   // The 8-bit copy (and above 8 bits the full-depth one), in bands of rows on several threads (one
   // thread took 0.16 s a 16K frame).
