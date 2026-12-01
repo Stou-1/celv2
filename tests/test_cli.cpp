@@ -2133,6 +2133,42 @@ static int cli_rejects_bad_args() {
   return 0;
 }
 
+// Frame sizes past what AV2 (16 bits) and the IVF header (16 bits: 65536 reads 0) hold fail before any output; the
+// INT_MAX width used to run forever. Rejected from the header alone, so the frame bytes are never read.
+static int cli_rejects_huge_frames() {
+  const fs::path ivf = tmp_dir() / "celv2_cli_huge.ivf";
+  for (const char* size : {"W65537 H16", "W16 H65537", "W65536 H16", "W2147483647 H16"}) {
+    const fs::path y4m = tmp_dir() / "celv2_cli_huge.y4m";
+    {
+      std::ofstream out(y4m, std::ios::binary);
+      out << "YUV4MPEG2 " << size << " F30:1 Ip C420jpeg\nFRAME\n";
+    }
+    std::string err;
+    CHECK(run_cli("-i \"" + y4m.string() + "\" -o \"" + ivf.string() + "\" --device cpu --frames 1", err) != 0);
+    CHECK(err.find("at most 65535x65535") != std::string::npos);
+    CHECK(!fs::exists(ivf));
+  }
+  return 0;
+}
+
+// -o, --recon or --stats naming the input (here by another spelling) fail before anything is written: the y4m used to
+// be truncated to an IVF header before its frames were read.
+static int cli_rejects_output_on_input() {
+  const fs::path y4m = device_input();
+  const std::string before = read_bytes(y4m);
+  const std::string other = (y4m.parent_path() / "." / y4m.filename()).string();
+  const fs::path ivf = tmp_dir() / "celv2_cli_same.ivf";
+  for (const std::string args : {"-o \"" + other + "\"", "-o \"" + ivf.string() + "\" --recon \"" + other + "\"",
+                                 "-o \"" + ivf.string() + "\" --pass 1 --stats \"" + other + "\""}) {
+    std::string err;
+    CHECK(run_cli("-i \"" + y4m.string() + "\" " + args + " --device cpu", err) != 0);
+    CHECK(err.find("is the input file") != std::string::npos);
+    CHECK(read_bytes(y4m) == before);
+    CHECK(!fs::exists(ivf));
+  }
+  return 0;
+}
+
 // --tune with 7 references, each stream decoded equal to --recon: film and still take 16-frame
 // mini-GOPs where the picture holds still (here all but a slow pan); animation 8, the same bytes as
 // --bframes 7 (its 16-frame path kept with --bframes 15).
@@ -2853,6 +2889,35 @@ static int cli_worker_start_fails() {
   return 0;
 }
 
+// --workers over keyint chunks under the default settings (near-opfl on): each chunk codes as on a new coder, so 1 and 2
+// workers give the same bytes, and the stream decodes to its --recon. AVM's optical-flow prediction leaves the rows below
+// the frame unwritten, and a used coder's frame buffers held old pixels there that its transform choice read (v0.4.1
+// review finding 3); 104 rows: the last superblock row ends inside the frame.
+static int cli_workers_chunks() {
+  const PlainDefaults plain;  // the default settings
+  const fs::path dir = tmp_dir();
+  const fs::path y4m = dir / "celv2_cli_wkc.y4m", ivf = dir / "celv2_cli_wkc.ivf", recon = dir / "celv2_cli_wkc_recon.yuv";
+  {
+    std::ofstream out(y4m, std::ios::binary);
+    out << "YUV4MPEG2 W192 H104 F30:1 Ip C420jpeg\n";
+    for (int i = 0; i < 57; i++) {  // --keyint 48: chunks of 48 and 9 frames
+      const auto bytes = write_y4m_frame_bytes(scene_frame(192, 104, i, i / 2));
+      out << "FRAME\n";
+      out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    }
+  }
+  std::string err;
+  auto run = [&](const std::string& opts) {
+    return run_cli("-i \"" + y4m.string() + "\" -o \"" + ivf.string() + "\" --keyint 48" + opts, err) == 0 ? read_bytes(ivf) : std::string("failed");
+  };
+  const std::string one = run(" --workers 1 --recon \"" + recon.string() + "\"");
+  CHECK(one != "failed" && err.find("near-opfl on") != std::string::npos);
+  CHECK(decodes_as(ivf, recon));
+  CHECK(run(" --workers 2 --recon \"" + recon.string() + "\"") == one);
+  CHECK(err.find("celv2: 2 chunks on 2 workers") != std::string::npos);
+  return 0;
+}
+
 // --target-size with --workers 2: within the budget, decodes to its --recon, the same bytes twice;
 // aiming over the budget (CELV2_TEST_AIM) the last chunk is re-coded and the file still fits; a
 // budget nothing fits exits 3; --frames ending inside a scene.
@@ -3168,6 +3233,7 @@ int main() {
   fails += RUN(cli_preset_fast);
   fails += RUN(cli_target_size);
   fails += RUN(cli_workers);
+  fails += RUN(cli_workers_chunks);
   fails += RUN(cli_target_size_workers);
   fails += RUN(cli_target_vmaf);
   fails += RUN(cli_target_vmaf_memory);
@@ -3181,6 +3247,8 @@ int main() {
   fails += RUN(cli_warns_on_clamped_tiles);
   fails += RUN(cli_lists_devices);
   fails += RUN(cli_rejects_bad_args);
+  fails += RUN(cli_rejects_huge_frames);
+  fails += RUN(cli_rejects_output_on_input);
   fails += RUN(cli_tiles_deterministic);
   fails += RUN(cli_device_cpu_matches_gpu);
   fails += RUN(cli_rd_alt_gpu);

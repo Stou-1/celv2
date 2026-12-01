@@ -793,6 +793,14 @@ Args parse(int argc, char** argv) {
   if (a.pass == 2 && (a.stats.empty() || !a.target_size)) throw std::invalid_argument("--pass 2 needs --stats and --target-size");
   if (a.pass != 2 && a.target_size) throw std::invalid_argument("--target-size needs --pass 2 (and --pass 1 before it)");
   if (a.target_vmaf > 0 && a.pass) throw std::invalid_argument("--target-vmaf is a one-pass mode: not with --pass / --target-size");
+  // -o clip.y4m -i clip.y4m truncated the source before its frames were read (only existing files compare equal).
+  const std::pair<const char*, const std::string*> outputs[] = {{"-o", &a.out}, {"--recon", &a.recon}, {"--stats", &a.stats}};
+  if (a.in != "-")
+    for (const auto& [flag, path] : outputs) {
+      std::error_code ec;
+      if (!path->empty() && std::filesystem::equivalent(std::filesystem::u8path(a.in), std::filesystem::u8path(*path), ec))
+        throw std::invalid_argument(std::string(flag) + " " + *path + " is the input file: it would be overwritten");
+    }
   // The quick look: with the RD pass off too it varies more against the real pass (1.23 against 1.16 at
   // most over 120-frame stretches of mixed anime, q150) but is twice as fast, and the target size comes
   // out as close (600-frame mixed stretches: 95.7-99.2% of the target against 96.0-99.1%,
@@ -833,6 +841,12 @@ int main(int argc, char** argv) {
       return 0;
     }
     Y4mReader reader(a.in);
+    // Before anything is allocated (W2147483647's int arithmetic never ended). AV2 codes at most 65536, and the IVF
+    // header stores width and height in 16 bits, where 65536 would read 0.
+    if (reader.width() > 65535 || reader.height() > 65535)
+      throw std::runtime_error("the input is " + std::to_string(reader.width()) + "x" + std::to_string(reader.height()) +
+                               ": the frame size is at most 65535x65535 (AV2 codes width and height in 16 bits, and the "
+                               "IVF output's header stores them in 16 bits, so 65536 is rejected too)");
     const char* const test_vmaf = std::getenv("CELV2_TEST_VMAF");  // "c,d[,odd]": VMAF 100 - c x 2^(qindex / d) (+ odd on odd chunks), tests/test_cli.cpp
     if (a.target_vmaf > 0 && !test_vmaf && !celv2::ffmpeg_has_libvmaf(a.ffmpeg))
       throw std::runtime_error("--target-vmaf: " + a.ffmpeg + " does not run or has no libvmaf filter (--ffmpeg PATH)");

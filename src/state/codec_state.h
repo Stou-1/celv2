@@ -266,7 +266,7 @@ class CodecState {
   int qindex_delta_ = 0;  // of the frame being coded
   int display_counter_ = 0;  // display order hint of the last coded frame
   bool tiles_warned_ = false;  // the tile-count clamp is reported once
-  std::array<uint64_t, FRAME_BUFFERS> gen_{};  // per buffer: bumped when it takes a new frame
+  std::array<uint64_t, FRAME_BUFFERS> gen_{};  // per buffer: a new process-wide value when it takes a new frame
   // sync_refs_from(): the buffer of the other state each of ours holds a copy of, at its gen_.
   std::array<const RefCntBuffer*, FRAME_BUFFERS> mirror_of_{};
   std::array<uint64_t, FRAME_BUFFERS> mirror_gen_{};

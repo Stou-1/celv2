@@ -19,6 +19,8 @@ extern "C" {
 
 void SeqConfig::validate() const {
   if (width <= 0 || height <= 0) throw std::invalid_argument("frame size must be positive");
+  // The sequence header codes num_bits_width - 1 in 4 bits: 17 bits wrap and every later field misparses.
+  if (width > 65536 || height > 65536) throw std::invalid_argument("frame size is at most 65536x65536 (AV2 codes it in 16 bits)");
   if (qindex < 1 || qindex > 255) throw std::invalid_argument("qindex must be 1..255");
   if (fps_num <= 0 || fps_den <= 0) throw std::invalid_argument("frame rate must be positive");
   if (tile_cols_log2 < 0 || tile_cols_log2 > 6 || tile_rows_log2 < 0 || tile_rows_log2 > 6)

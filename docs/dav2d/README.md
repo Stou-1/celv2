@@ -34,6 +34,16 @@ Check a decode: `build/tools/dav2d -q -i input.ivf -o dav2d.yuv --muxer yuv`, th
 with avmdec's output (`certutil -hashfile dav2d.yuv MD5` or `md5sum`). If a newer main does not
 match, go back to 9b5cef2.
 
+## Known limits
+
+- `--ref-slots 16` streams do not decode correctly in upstream dav2d; avmdec decodes them.
+- Upstream dav2d main 6eaca3c decodes some `--preset fast` streams with wrong chroma (U and V
+  differ in most inter frames, luma is the same). AVM v1.0.0's avmdec decodes them correctly, and
+  the encoder's `--recon` equals avmdec's output, so the stream is correct per the reference
+  decoder. Seen on synthetic high-contrast moving content (a moving black and white checkerboard)
+  at qindex 255; the natural clips tried and the v0.4.0 release checks (fast 32 of 32) match. Use
+  avmdec to check a fast stream, or encode without `--preset fast` if dav2d playback matters.
+
 ## Windows: `-o -` (standard output)
 
 On Windows, dav2d writes standard output in text mode, so `-o -` turns every 0x0A byte into

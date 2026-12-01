@@ -304,6 +304,12 @@ std::vector<uint8_t> Pipeline::code(const Frame420& src, const FrameSpec& given,
   const std::vector<int> hints = enc_.begin(spec);
   references(hints, refs, keys);
   celv2::add_wall(celv2::Wall::Begin, since());
+  // Every exit between launch() and collect() gives the trial tickets back (a no-op once collect() has taken them);
+  // declared before the collector, so it runs after a started collector has finished.
+  struct GiveBack {
+    Pipeline& p;
+    ~GiveBack() { p.give_back_tickets(); }
+  } give_back{*this};
   {
     celv2::StageScope prof(celv2::Stage::Decision);
     launch(src, refs, std::max(1, std::min(255, cfg_.qindex + spec.qindex_delta)), dm, keys, spec.display, spec.sb_dq);
@@ -654,6 +660,15 @@ void Pipeline::warm_async(size_t shadows) {
   if (shadows_.size() < shadows) warm_ = std::async(std::launch::async, [this, shadows] { warm(shadows, false); });
 }
 
+void Pipeline::fresh() {
+  if (warm_.valid()) warm_.get();
+  shadows_.clear();
+  enc_.fresh();
+  enc_.set_par_deblock(par_on(cfg_, 'c'));
+  recons_.clear();
+  last_shown_ = Recon{-1, -1, nullptr};
+}
+
 void Pipeline::sync_from(const Pipeline& o) {
   enc_.sync_from(o.enc_, par_on(cfg_, 's'));
   qindex_offset_ = o.qindex_offset_;
@@ -756,6 +771,7 @@ std::vector<std::vector<uint8_t>> Pipeline::code_group(const std::vector<const F
       collector.get();  // a decision error surfaces here (and fails the gate the coder waits on)
     } catch (...) {
       err = std::current_exception();
+      give_back_tickets();  // a throw after launch(); the collector, if started, has finished (its future's destructor waits)
     }
   }
   std::vector<std::vector<uint8_t>> out(n);

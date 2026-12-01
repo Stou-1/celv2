@@ -12,10 +12,12 @@ namespace CelV2.Tests
             ("quality_probe_finds_the_size_cap", FindsSizeCap),
             ("quality_probe_keeps_a_small_enough_qindex", KeepsStart),
             ("quality_probe_kbps_leaves_out_sample_starts", KbpsWithoutStarts),
+            ("quality_probe_kbps_leaves_out_short_sample_starts", KbpsWithoutShortStarts),
             ("probe_reads_video_bit_rate", ReadsBitRate),
             ("keep_under_source_defaults_on", DefaultsOn),
             ("quality_probe_appends_samples_without_their_headers", AppendsSamples),
             ("quality_probe_skips_an_empty_sample", SkipsEmptySample),
+            ("quality_probe_counts_sample_frames", CountsSampleFrames),
         };
 
         // A temp path of its own (GUID-named, as RunnerTests' WithTemp), so runs side by side never share a file.
@@ -39,8 +41,8 @@ namespace CelV2.Tests
             try
             {
                 var o = new MemoryStream();
-                Check.That(QualityProbe.AppendSample(o, a, true), "first appended");
-                Check.That(QualityProbe.AppendSample(o, b, false), "second appended");
+                Check.Equal(1, QualityProbe.AppendSample(o, a, true), "first appended, 1 frame");
+                Check.Equal(1, QualityProbe.AppendSample(o, b, false), "second appended, 1 frame");
                 Check.Equal("YUV4MPEG2 W2 H2\nFRAME\nabcdefFRAME\nghijkl", System.Text.Encoding.ASCII.GetString(o.ToArray()), "samples");
             }
             finally { File.Delete(a); File.Delete(b); }
@@ -57,7 +59,7 @@ namespace CelV2.Tests
                     try
                     {
                         var o = new MemoryStream();
-                        Check.That(!QualityProbe.AppendSample(o, p, first), "skipped: \"" + text + "\" first " + first);
+                        Check.Equal(0, QualityProbe.AppendSample(o, p, first), "skipped: \"" + text + "\" first " + first);
                         Check.Equal(0L, o.Length, "nothing written: \"" + text + "\" first " + first);
                     }
                     finally { File.Delete(p); }
@@ -82,27 +84,56 @@ namespace CelV2.Tests
             Check.Equal(255, QualityProbe.Choose(45, 10, q => 1000), "never under the cap: the coarsest");
         }
 
-        // Two samples of 3 frames: sizes 1000 (keyframe), 100, 100, 1000, 100, 100 at 30 fps: 400 bytes in
-        // 4 frames = 4 * 8 * 100 / (4 / 30) bits per second.
-        static void KbpsWithoutStarts()
+        // The frame count from the header's size and depth: 8-bit 2x2 is 6 bytes a picture, 10-bit 4x2 is 24.
+        static void CountsSampleFrames()
+        {
+            string a = WriteSample("celv2_sample_8.y4m", "YUV4MPEG2 W2 H2 F30:1 C420jpeg\nFRAME\nabcdefFRAME\nghijklFRAME\nmnopqr");
+            string b = WriteSample("celv2_sample_10.y4m", "YUV4MPEG2 W4 H2 F30:1 C420p10 XYSCSS=420P10\nFRAME\n" + new string('x', 24) + "FRAME\n" + new string('y', 24));
+            try
+            {
+                Check.Equal(3, QualityProbe.AppendSample(new MemoryStream(), a, true), "8-bit frames");
+                Check.Equal(2, QualityProbe.AppendSample(new MemoryStream(), b, true), "10-bit frames");
+            }
+            finally { File.Delete(a); File.Delete(b); }
+        }
+
+        // An IVF of these frame sizes (header and frame headers zeroed) at 30 fps; its kbps leaving out the samples' starts.
+        static double Kbps(int[] sizes, int[] counts)
         {
             string path = TempPath("celv2_quality_test.ivf");
             using (var w = new BinaryWriter(File.Create(path)))
             {
                 w.Write(new byte[32]);
-                foreach (int size in new[] { 1000, 100, 100, 1000, 100, 100 })
+                foreach (int size in sizes)
                 {
                     w.Write((uint)size);
                     w.Write(0UL);
                     w.Write(new byte[size]);
                 }
             }
-            try
-            {
-                double k = QualityProbe.KbpsWithoutSampleStarts(path, 3, 30, 1);
-                Check.That(Math.Abs(k - 400 * 8 / 1000.0 / (4 / 30.0)) < 1e-9, "kbps " + k);
-            }
+            try { return QualityProbe.KbpsWithoutSampleStarts(path, counts, 30, 1); }
             finally { File.Delete(path); }
+        }
+
+        // 100 bytes a frame left in, frames of them: frames * 8 * 100 bits over frames / 30 seconds.
+        static void CheckKbps(double k, int frames, string what)
+        {
+            Check.That(Math.Abs(k - frames * 100 * 8 / 1000.0 / (frames / 30.0)) < 1e-9, what + ": kbps " + k);
+        }
+
+        // Samples of 3 frames: sizes 1000 (keyframe), 100, 100, ... at 30 fps: the starts at 0, 3 (and 6) left out.
+        static void KbpsWithoutStarts()
+        {
+            CheckKbps(Kbps(new[] { 1000, 100, 100, 1000, 100, 100 }, new[] { 3, 3 }), 4, "two samples of 3");
+            CheckKbps(Kbps(new[] { 1000, 100, 100, 1000, 100, 100, 1000, 100, 100 }, new[] { 3, 3, 3 }), 6, "three samples of 3");
+        }
+
+        // A clip shorter than about 2n frames: samples of n, fewer, and fewer still (5, 3, 2). The starts at 0, 5 and 8 are
+        // left out, not every 5th frame (which kept frame 8's keyframe and left out none of the others).
+        static void KbpsWithoutShortStarts()
+        {
+            CheckKbps(Kbps(new[] { 1000, 100, 100, 100, 100, 1000, 100, 100, 1000, 100 }, new[] { 5, 3, 2 }), 7, "samples of 5, 3, 2");
+            CheckKbps(Kbps(new[] { 1000, 100, 100, 1000, 100, 1000 }, new[] { 3, 2, 1 }), 3, "samples of 3, 2, 1");
         }
 
         static void ReadsBitRate()

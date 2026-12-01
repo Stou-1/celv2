@@ -30,6 +30,8 @@ class Encoder {
   void sync_from(const Encoder& o, bool fine = false) { st_->sync_refs_from(*o.st_, fine); }
   // CELV2_PAR's a: what a copy's first sync_from and frame would make (CodecState::warm), made now.
   void warm() { st_->warm(); }
+  // A new CodecState: codes on as a new Encoder would (Pipeline::fresh).
+  void fresh() { st_ = std::make_unique<CodecState>(cfg_); }
   // CELV2_PAR's c: the deblocking search's candidates at once (CodecState::set_par_deblock).
   void set_par_deblock(bool on) { st_->set_par_deblock(on); }
   // Codes the frame begin() set up: its OBUs (a keyframe's preceded by the sequence header),

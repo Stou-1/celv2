@@ -124,4 +124,5 @@ class ChunkCoder {
   bool gop_trial_;  // off for the rest of a chunk when the trial pipeline cannot be made or fails
   std::unique_ptr<Pipeline> other_;  // W3's second pipeline (LoopConfig::fif 1)
   int fif_ = 0;  // LoopConfig::fif, off for the rest of a chunk when other_ cannot be made or fails
+  bool coded_ = false;  // code() ran: the next chunk starts from new states (Pipeline::fresh)
 };

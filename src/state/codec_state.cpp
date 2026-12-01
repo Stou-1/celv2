@@ -386,6 +386,10 @@ void CodecState::copy_frame_buffer(RefCntBuffer* d, const RefCntBuffer* s, bool 
   d->buf.max_height = s->buf.max_height;
 }
 
+// gen_'s values, unique in the process: a state made where a freed one was (a new chunk's) never matches a mirror_of_
+// left pointing at the old one's buffers.
+static std::atomic<uint64_t> next_gen{0};
+
 void CodecState::sync_refs_from(const CodecState& o, bool fine) {
   const AV2_COMMON* const ocm = o.cm_;
   RefCntBuffer* map[REF_FRAMES] = {};
@@ -408,7 +412,7 @@ void CodecState::sync_refs_from(const CodecState& o, bool fine) {
     while (k < FRAME_BUFFERS && taken[k]) k++;
     if (k == FRAME_BUFFERS) throw std::runtime_error("sync: no free frame buffer");
     copy_frame_buffer(&pool_->frame_bufs[k], s, fine);
-    gen_[k]++;  // a new frame here: states mirroring this one must copy it again
+    gen_[k] = ++next_gen;  // a new frame here: states mirroring this one must copy it again
     mirror_of_[k] = s, mirror_gen_[k] = gen_of(s);
     map[i] = &pool_->frame_bufs[k], taken[k] = true;
   }
@@ -468,7 +472,7 @@ void CodecState::begin_frame(const FrameSpec& spec) {
 
   cm->cur_frame = free_buffer();
   RefCntBuffer* const buf = cm->cur_frame;
-  gen_[buf - pool_->frame_bufs]++;
+  gen_[buf - pool_->frame_bufs] = ++next_gen;
   mirror_of_[buf - pool_->frame_bufs] = nullptr;  // no longer a copy of another state's frame (sync_refs_from)
 
   // read_uncompressed_header(): frame type, output flags, order hint, primary reference.

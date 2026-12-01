@@ -137,6 +137,8 @@ class Pipeline {
   void warm(size_t shadows, bool engine);
   // warm(shadows, false) on another thread while this pipeline codes; code_group() waits for it (and rethrows).
   void warm_async(size_t shadows);
+  // The states a new Pipeline starts from (the engine kept): what is coded next comes out as on a new Pipeline.
+  void fresh();
 
  private:
   SeqConfig cfg_;

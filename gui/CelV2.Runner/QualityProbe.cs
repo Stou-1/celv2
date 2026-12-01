@@ -46,10 +46,8 @@ namespace CelV2.Runner
         }
 
         // Video kbps of an IVF without the first frame of each sample (the keyframes there, rare in the
-        // whole video). frames per sample n.
-        // shortcut: counts n frames a sample; right while only the last sample with frames is short (samples come in time
-        // order and end short only at the video's end, the later ones then empty and skipped); count each sample's frames if not.
-        public static double KbpsWithoutSampleStarts(string ivf, int n, int fpsNum, int fpsDen)
+        // whole video). counts: frames in each sample, in order (AppendSample's counts; any of them may be short).
+        public static double KbpsWithoutSampleStarts(string ivf, IList<int> counts, int fpsNum, int fpsDen)
         {
             var sizes = new List<long>();
             using (var f = File.OpenRead(ivf))
@@ -64,18 +62,21 @@ namespace CelV2.Runner
                     f.Position += size;
                 }
             }
+            var starts = new HashSet<int>();
+            int at = 0;
+            foreach (int c in counts) { starts.Add(at); at += c; }
             long bytes = 0;
             int frames = 0;
             for (int i = 0; i < sizes.Count; i++)
-                if (i % n != 0) { bytes += sizes[i]; frames++; }
+                if (!starts.Contains(i)) { bytes += sizes[i]; frames++; }
             if (frames == 0) return 0;
             return bytes * 8.0 / 1000 / (frames * (double)fpsDen / fpsNum);
         }
 
         // Copies the y4m sample at part onto o, streamed (a sample is up to ~30 megapixels a frame, 20 frames), its header
-        // line only when first. A sample with nothing after its header (an empty file, or no frame) adds nothing and
-        // returns false: one past the video's end (a 3-frame clip, or an MKV whose audio outlasts the video).
-        public static bool AppendSample(Stream o, string part, bool first)
+        // line only when first, and returns its frame count. A sample with nothing after its header (an empty file, or no
+        // frame) adds nothing and returns 0: one past the video's end (a 3-frame clip, or an MKV whose audio outlasts the video).
+        public static int AppendSample(Stream o, string part, bool first)
         {
             using (var f = File.OpenRead(part))
             {
@@ -86,11 +87,28 @@ namespace CelV2.Runner
                     header.WriteByte((byte)b);
                     if (b == '\n') break;
                 }
-                if (b < 0 || f.Position == f.Length) return false;
+                if (b < 0 || f.Position == f.Length) return 0;
+                long frames = (f.Length - f.Position) / Y4mFrameBytes(System.Text.Encoding.ASCII.GetString(header.ToArray()));
                 if (first) header.WriteTo(o);
                 f.CopyTo(o);
-                return true;
+                return (int)Math.Max(1, frames);
             }
+        }
+
+        // Bytes of one frame record of a y4m with this header line: "FRAME\n" and its 4:2:0 picture.
+        // shortcut: bare FRAME lines and 4:2:0 only (what ffmpeg writes for DecodeArgs's yuv420p / yuv420p10le); parse each
+        // FRAME line if other formats come in.
+        static long Y4mFrameBytes(string header)
+        {
+            long w = 0, h = 0;
+            int bytes = 1;
+            foreach (var t in header.Trim().Split(' '))
+            {
+                if (t.StartsWith("W")) long.TryParse(t.Substring(1), out w);
+                else if (t.StartsWith("H")) long.TryParse(t.Substring(1), out h);
+                else if (t.StartsWith("C") && t.Contains("p1")) bytes = 2;  // C420p10, C420p12, C420p16
+            }
+            return 6 + (w * h + 2 * ((w + 1) / 2) * ((h + 1) / 2)) * bytes;
         }
 
         // The qindex to encode with: settings' own unless that would make more video bits than the source
@@ -105,7 +123,7 @@ namespace CelV2.Runner
             try
             {
                 string samples = Path.Combine(dir, "samples.y4m");
-                bool none = true;  // no sample with frames yet: the first one that has them brings the header line
+                var counts = new List<int>();  // frames of each sample with frames; the first one brings the header line
                 using (var o = File.Create(samples))
                     for (int k = 0; k < 3; k++)
                     {
@@ -119,10 +137,11 @@ namespace CelV2.Runner
                         var r = Proc.Capture(tools.Ffmpeg, a, cancel);
                         cancel.ThrowIfCancellationRequested();
                         if (r.ExitCode != 0 || !File.Exists(part)) throw new InvalidOperationException("見本の取り出しに失敗しました: " + Proc.Tail(r.Err, 3));
-                        if (AppendSample(o, part, none)) none = false;
+                        int c = AppendSample(o, part, counts.Count == 0);
+                        if (c > 0) counts.Add(c);
                         File.Delete(part);
                     }
-                if (none) return settings.QIndex;  // the video ends before the first sample: nothing to measure (v0.3.0's trial of no frames passed)
+                if (counts.Count == 0) return settings.QIndex;  // the video ends before the first sample: nothing to measure (v0.3.0's trial of no frames passed)
                 string ivf = Path.Combine(dir, "trial.ivf");
                 Func<int, double> kbps = q =>
                 {
@@ -137,7 +156,7 @@ namespace CelV2.Runner
                     var r = Proc.Capture(tools.CelV2enc, a, cancel);
                     cancel.ThrowIfCancellationRequested();
                     if (r.ExitCode != 0) throw new InvalidOperationException("試しの変換に失敗しました: " + Proc.Tail(r.Err, 3));
-                    return KbpsWithoutSampleStarts(ivf, n, info.FpsNum, info.FpsDen);
+                    return KbpsWithoutSampleStarts(ivf, counts, info.FpsNum, info.FpsDen);
                 };
                 double share = settings.SizeCapPercent > 0 ? Math.Min(100, Math.Max(10, settings.SizeCapPercent)) / 100.0 : Margin;
                 return Choose(settings.QIndex, info.VideoBitRate / 1000.0 * share, kbps);

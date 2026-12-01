@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index ce07e94..081edda 100644
+index 7f07e07..cbb9f96 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -162,7 +162,10 @@ set_target_properties(av2_obu PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -23,7 +23,7 @@ index ce07e94..081edda 100644
  else()
    message(STATUS "Skipping container tools (use -DBUILD_CONTAINER_TOOLS=ON to enable)")
 diff --git a/apps/av2_mux/CMakeLists.txt b/apps/av2_mux/CMakeLists.txt
-index 7ebc71c..ac42377 100644
+index a047714..602896c 100644
 --- a/apps/av2_mux/CMakeLists.txt
 +++ b/apps/av2_mux/CMakeLists.txt
 @@ -15,7 +15,6 @@ target_link_libraries(av2_mux
@@ -35,7 +35,7 @@ index 7ebc71c..ac42377 100644
  
  target_compile_options(av2_mux PRIVATE
 diff --git a/apps/av2_mux/README.md b/apps/av2_mux/README.md
-index 815826d..9066960 100644
+index a06a736..f1c659e 100644
 --- a/apps/av2_mux/README.md
 +++ b/apps/av2_mux/README.md
 @@ -4,15 +4,13 @@ Mux AV2 elementary bitstreams into MP4/ISOBMFF containers.
@@ -57,84 +57,29 @@ index 815826d..9066960 100644
  ## Usage
  
  ```bash
-diff --git a/apps/av2_mux/mp4_writer.h b/apps/av2_mux/mp4_writer.h
-index f9fbb7f..ea09bed 100644
---- a/apps/av2_mux/mp4_writer.h
-+++ b/apps/av2_mux/mp4_writer.h
-@@ -15,19 +15,16 @@
- #include <string>
- #include <vector>
+diff --git a/apps/av2_mux/av2_muxer.cpp b/apps/av2_mux/av2_muxer.cpp
+index 80157b5..ac89f4f 100644
+--- a/apps/av2_mux/av2_muxer.cpp
++++ b/apps/av2_mux/av2_muxer.cpp
+@@ -76,6 +76,7 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path)
+     MUX_DEBUG("ctts: omitted (monotonic_output_order_flag=1)");
+   }
  
--#include <ISOMovies.h>
--#include <MP4Movies.h>
--
- #include "av2_codec_config.h"
- #include "colr_info.h"
++  if (!writer_.open(output_path)) return false;
+   uint32_t num_samples = 0;
+   uint32_t sync_samples = 0;
+   for (uint32_t i = strategy_.start_tu; i < end_tu; ++i) {
+@@ -88,7 +89,7 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path)
+     if (tus[i].is_sync_sample()) ++sync_samples;
+   }
  
- namespace av2_obu {
+-  if (!writer_.finalize(output_path)) return false;
++  if (!writer_.finalize()) return false;
  
--// Codec-agnostic libisomedia wrapper for a single AV2 video track.
-+// Writes an MP4 (ISO/IEC 14496-12) file with a single AV2 video track. Every sample is kept in
-+// memory until finalize() writes ftyp, moov and mdat.
- class Mp4Writer {
- public:
--  Mp4Writer();
--  ~Mp4Writer();
-+  Mp4Writer() = default;
- 
-   Mp4Writer(const Mp4Writer&) = delete;
-   Mp4Writer& operator=(const Mp4Writer&) = delete;
-@@ -47,25 +44,34 @@ public:
-   bool add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
-                   int32_t composition_offset = 0);
- 
--  // One flush_chunk() = one MP4AddMediaSamples() call = one stsc chunk.
-+  // One flush_chunk() = one stsc chunk.
-   bool flush_chunk();
- 
-   bool finalize(const std::string& output_path);
- 
- private:
--  MP4Movie movie_ = nullptr;
--  MP4Track track_ = nullptr;
--  MP4Media media_ = nullptr;
--  MP4Handle sample_entry_ = nullptr;
--
--  // First chunk supplies sample_entry_; later chunks pass NULL to reuse it.
--  bool first_chunk_ = true;
--
--  std::vector<uint8_t> pending_data_;
--  std::vector<uint32_t> pending_sizes_;
--  std::vector<uint32_t> pending_durations_;
--  std::vector<uint32_t> pending_sync_indices_;
--  std::vector<int32_t> pending_ctts_offsets_;
-+  struct Chunk {
-+    uint64_t offset;   // from the start of the mdat payload
-+    uint32_t samples;
-+  };
-+
-+  std::vector<uint8_t> build_moov(uint64_t mdat_payload_offset, bool co64) const;
-+
-+  bool has_track_ = false;
-+  uint32_t timescale_ = 0;
-+  uint16_t width_ = 0;
-+  uint16_t height_ = 0;
-+  std::vector<uint8_t> av2c_;  // av2C payload
-+  std::vector<uint8_t> colr_;  // the whole colr box, or empty
-+
-+  std::vector<uint8_t> data_;  // every sample in decode order: the mdat payload
-+  std::vector<uint32_t> sizes_;
-+  std::vector<uint32_t> durations_;
-+  std::vector<uint32_t> sync_indices_;  // 1-based
-+  std::vector<int32_t> ctts_offsets_;
-+  std::vector<Chunk> chunks_;
-+  uint64_t chunk_start_ = 0;
-+  uint32_t chunk_samples_ = 0;
- 
-   bool signed_ctts_enabled_ = false;
-   uint32_t samples_per_chunk_ = 0;
+   std::string ctts_str = need_ctts ? "ctts=present" : "ctts=absent";
+   std::string colr_str =
 diff --git a/apps/av2_mux/mp4_writer.cpp b/apps/av2_mux/mp4_writer.cpp
-index 0ba9348..5c9b021 100644
+index ce50acb..6427685 100644
 --- a/apps/av2_mux/mp4_writer.cpp
 +++ b/apps/av2_mux/mp4_writer.cpp
 @@ -9,10 +9,17 @@
@@ -371,7 +316,7 @@ index 0ba9348..5c9b021 100644
    MUX_DEBUG("Attached colr/nclx (cp={} tc={} mc={} fr={})", info.colour_primaries,
                  info.transfer_characteristics, info.matrix_coefficients,
                  info.full_range_flag);
-@@ -163,90 +127,231 @@ bool Mp4Writer::add_colr_nclx(const ColrInfo& info) {
+@@ -163,90 +127,265 @@ bool Mp4Writer::add_colr_nclx(const ColrInfo& info) {
  
  bool Mp4Writer::add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
                             int32_t composition_offset) {
@@ -381,17 +326,24 @@ index 0ba9348..5c9b021 100644
 -  pending_durations_.push_back(duration);
 -  if (is_sync) {
 -    pending_sync_indices_.push_back(static_cast<uint32_t>(pending_sizes_.size()));
--  }
--  if (signed_ctts_enabled_) pending_ctts_offsets_.push_back(composition_offset);
--  if (samples_per_chunk_ > 0 && pending_sizes_.size() >= samples_per_chunk_) {
--    return flush_chunk();
 +  if (!has_track_) return false;
 +  if (bytes.size() > std::numeric_limits<uint32_t>::max()) {
 +    MUX_ERROR("Sample of {} bytes does not fit stsz", bytes.size());
 +    return false;
++  }
++  if (!file_.is_open()) {
++    MUX_ERROR("add_sample() called before open()");
++    return false;
+   }
+-  if (signed_ctts_enabled_) pending_ctts_offsets_.push_back(composition_offset);
+-  if (samples_per_chunk_ > 0 && pending_sizes_.size() >= samples_per_chunk_) {
+-    return flush_chunk();
++  if (!file_.write(reinterpret_cast<const char*>(bytes.data()),
++                   static_cast<std::streamsize>(bytes.size()))) {
++    return fail("Failed to write");
    }
 +  sizes_.push_back(static_cast<uint32_t>(bytes.size()));
-+  data_.insert(data_.end(), bytes.begin(), bytes.end());
++  data_size_ += bytes.size();
 +  durations_.push_back(duration);
 +  if (is_sync) sync_indices_.push_back(static_cast<uint32_t>(sizes_.size()));
 +  if (signed_ctts_enabled_) ctts_offsets_.push_back(composition_offset);
@@ -435,7 +387,7 @@ index 0ba9348..5c9b021 100644
 +  if (chunk_samples_ == 0) return true;
 +  chunks_.push_back({chunk_start_, chunk_samples_});
 +  MUX_DEBUG("Flushed chunk: {} samples", chunk_samples_);
-+  chunk_start_ = data_.size();
++  chunk_start_ = data_size_;
 +  chunk_samples_ = 0;
 +  return true;
 +}
@@ -595,7 +547,6 @@ index 0ba9348..5c9b021 100644
 -  pending_sync_indices_.clear();
 -  pending_ctts_offsets_.clear();
 -  MUX_DEBUG("Flushed chunk: {} samples", n);
--  return true;
 +  const Bytes stbl = box("stbl", {full_box("stsd", 0, 0, stsd.b), full_box("stts", 0, 0, stts.b),
 +                                  ctts_cslg, stss, full_box("stsz", 0, 0, stsz.b),
 +                                  full_box("stsc", 0, 0, stsc.b),
@@ -607,55 +558,191 @@ index 0ba9348..5c9b021 100644
 +  // tkhd flags 7: track enabled, in movie, in preview
 +  const Bytes trak = box("trak", {full_box("tkhd", v1 ? 1 : 0, 7, tkhd.b), mdia});
 +  return box("moov", {full_box("mvhd", v1 ? 1 : 0, 0, mvhd.b), trak});
++}
++
++Mp4Writer::~Mp4Writer() {
++  if (file_.is_open()) fail("Unfinished");
++}
++
++bool Mp4Writer::fail(const char* what) {
++  MUX_ERROR("{} {}", what, path_);
++  file_.close();
++  std::remove(path_.c_str());
++  return false;
++}
++
++bool Mp4Writer::open(const std::string& output_path) {
++  if (!has_track_ || file_.is_open()) return false;
++  path_ = output_path;
++  file_.open(output_path, std::ios::binary | std::ios::trunc);
++  if (!file_) {
++    MUX_ERROR("Failed to create {}", output_path);
++    return false;
++  }
++  Out ftyp;
++  ftyp.fourcc("av02");
++  ftyp.u32(0);  // minor_version
++  for (const char* b : {"mp42", "isom", "av02", "iso6"}) ftyp.fourcc(b);
++  Out head;
++  head.add(box("ftyp", {ftyp.b}));
++  mdat_at_ = head.b.size();
++  // 16 bytes for the mdat header: free(8) + mdat(8), or one 64-bit mdat header when it passes 4 GiB.
++  head.u32(8);
++  head.fourcc("free");
++  head.u32(0);
++  head.fourcc("mdat");
++  if (!file_.write(reinterpret_cast<const char*>(head.b.data()),
++                   static_cast<std::streamsize>(head.b.size()))) {
++    return fail("Failed to write");
++  }
+   return true;
  }
  
- bool Mp4Writer::finalize(const std::string& output_path) {
+-bool Mp4Writer::finalize(const std::string& output_path) {
 -  if (!movie_) return false;
-+  if (!has_track_) return false;
++bool Mp4Writer::finalize() {
++  if (!has_track_ || !file_.is_open()) return false;
    if (!flush_chunk()) return false;
  
 -  MP4Err err = MP4WriteMovieToFile(movie_, output_path.c_str());
 -  if (err != MP4NoErr) {
 -    MUX_ERROR("MP4WriteMovieToFile failed (err={})", err);
-+  Out ftyp;
-+  ftyp.fourcc("av02");
-+  ftyp.u32(0);  // minor_version
-+  for (const char* b : {"mp42", "isom", "av02", "iso6"}) ftyp.fourcc(b);
-+  const Bytes ftyp_box = box("ftyp", {ftyp.b});
-+
-+  // moov goes before mdat, so its size fixes the chunk offsets; co64 once they pass 4 GiB.
-+  const bool large_mdat = data_.size() + 8 > std::numeric_limits<uint32_t>::max();
-+  const uint64_t mdat_header = large_mdat ? 16 : 8;
-+  bool co64 = false;
-+  uint64_t payload = ftyp_box.size() + build_moov(0, false).size() + mdat_header;
-+  if (payload + data_.size() > std::numeric_limits<uint32_t>::max()) {
-+    co64 = true;
-+    payload = ftyp_box.size() + build_moov(0, true).size() + mdat_header;
-+  }
++  // The samples are written; moov follows mdat, so its size no longer moves the chunk offsets.
++  const uint64_t payload = mdat_at_ + 16;
++  const bool co64 = payload + data_size_ > std::numeric_limits<uint32_t>::max();
 +  const Bytes moov = build_moov(payload, co64);
 +
 +  Out mdat;
-+  if (large_mdat) {
++  if (data_size_ + 8 > std::numeric_limits<uint32_t>::max()) {
 +    mdat.u32(1);
 +    mdat.fourcc("mdat");
-+    mdat.u64(data_.size() + 16);
++    mdat.u64(data_size_ + 16);
 +  } else {
-+    mdat.u32(static_cast<uint32_t>(data_.size() + 8));
++    mdat.u32(8);
++    mdat.fourcc("free");
++    mdat.u32(static_cast<uint32_t>(data_size_ + 8));
 +    mdat.fourcc("mdat");
 +  }
-+
-+  std::ofstream f(output_path, std::ios::binary | std::ios::trunc);
-+  for (const Bytes* part : std::initializer_list<const Bytes*>{&ftyp_box, &moov, &mdat.b, &data_}) {
-+    f.write(reinterpret_cast<const char*>(part->data()), static_cast<std::streamsize>(part->size()));
-+  }
-+  f.close();
-+  if (!f) {
-+    MUX_ERROR("Failed to write {}", output_path);
-+    std::remove(output_path.c_str());
++  file_.write(reinterpret_cast<const char*>(moov.data()), static_cast<std::streamsize>(moov.size()));
++  file_.seekp(static_cast<std::streamoff>(mdat_at_));
++  file_.write(reinterpret_cast<const char*>(mdat.b.data()), static_cast<std::streamsize>(mdat.b.size()));
++  file_.close();
++  if (!file_) {
++    std::remove(path_.c_str());
++    MUX_ERROR("Failed to write {}", path_);
      return false;
    }
 -  MUX_DEBUG("MP4WriteMovieToFile: {}", output_path);
-+  MUX_DEBUG("Wrote MP4: {}", output_path);
++  MUX_DEBUG("Wrote MP4: {}", path_);
    return true;
+ }
+ 
+diff --git a/apps/av2_mux/mp4_writer.h b/apps/av2_mux/mp4_writer.h
+index 48a4cbd..2f17f1b 100644
+--- a/apps/av2_mux/mp4_writer.h
++++ b/apps/av2_mux/mp4_writer.h
+@@ -12,22 +12,21 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <fstream>
+ #include <string>
+ #include <vector>
+ 
+-#include <ISOMovies.h>
+-#include <MP4Movies.h>
+-
+ #include "av2_codec_config.h"
+ #include "colr_info.h"
+ 
+ namespace av2_obu {
+ 
+-// Codec-agnostic libisomedia wrapper for a single AV2 video track.
++// Writes an MP4 (ISO/IEC 14496-12) file with a single AV2 video track: ftyp, then mdat with each
++// sample written as it comes (only the sample tables stay in memory), then moov at finalize().
+ class Mp4Writer {
+ public:
+-  Mp4Writer();
+-  ~Mp4Writer();
++  Mp4Writer() = default;
++  ~Mp4Writer();  // removes a file that was opened but not finalized
+ 
+   Mp4Writer(const Mp4Writer&) = delete;
+   Mp4Writer& operator=(const Mp4Writer&) = delete;
+@@ -44,28 +43,45 @@ public:
+   // 0 disables auto-flush; caller drives chunk boundaries via flush_chunk()/finalize().
+   void set_samples_per_chunk(uint32_t n) { samples_per_chunk_ = n; }
+ 
++  // Must be called after add_video_track() and before the first add_sample().
++  bool open(const std::string& output_path);
++
+   bool add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
+                   int32_t composition_offset = 0);
+ 
+-  // One flush_chunk() = one MP4AddMediaSamples() call = one stsc chunk.
++  // One flush_chunk() = one stsc chunk.
+   bool flush_chunk();
+ 
+-  bool finalize(const std::string& output_path);
++  bool finalize();
+ 
+ private:
+-  MP4Movie movie_ = nullptr;
+-  MP4Track track_ = nullptr;
+-  MP4Media media_ = nullptr;
+-  MP4Handle sample_entry_ = nullptr;
+-
+-  // First chunk supplies sample_entry_; later chunks pass NULL to reuse it.
+-  bool first_chunk_ = true;
+-
+-  std::vector<uint8_t> pending_data_;
+-  std::vector<uint32_t> pending_sizes_;
+-  std::vector<uint32_t> pending_durations_;
+-  std::vector<uint32_t> pending_sync_indices_;
+-  std::vector<int32_t> pending_ctts_offsets_;
++  struct Chunk {
++    uint64_t offset;   // from the start of the mdat payload
++    uint32_t samples;
++  };
++
++  std::vector<uint8_t> build_moov(uint64_t mdat_payload_offset, bool co64) const;
++  bool fail(const char* what);  // closes and removes the file
++
++  std::ofstream file_;
++  std::string path_;
++  uint64_t mdat_at_ = 0;     // the reserved 16 bytes: free + mdat headers, or a 64-bit mdat header
++  uint64_t data_size_ = 0;   // the mdat payload written so far
++
++  bool has_track_ = false;
++  uint32_t timescale_ = 0;
++  uint16_t width_ = 0;
++  uint16_t height_ = 0;
++  std::vector<uint8_t> av2c_;  // av2C payload
++  std::vector<uint8_t> colr_;  // the whole colr box, or empty
++
++  std::vector<uint32_t> sizes_;
++  std::vector<uint32_t> durations_;
++  std::vector<uint32_t> sync_indices_;  // 1-based
++  std::vector<int32_t> ctts_offsets_;
++  std::vector<Chunk> chunks_;
++  uint64_t chunk_start_ = 0;
++  uint32_t chunk_samples_ = 0;
+ 
+   bool signed_ctts_enabled_ = false;
+   uint32_t samples_per_chunk_ = 0;
+diff --git a/src/core/base_obu.cpp b/src/core/base_obu.cpp
+index 8be8701..0d70088 100644
+--- a/src/core/base_obu.cpp
++++ b/src/core/base_obu.cpp
+@@ -225,6 +225,11 @@ std::unique_ptr<BaseOBU> BaseOBU::create(std::ifstream& ifs, const OBUPosition&
+     return nullptr;
+   }
+ 
++  // celv2: drop the payload bytes once parsed, so a long stream is not held in memory (av2_mux reads samples
++  // back from the file by position). Sequence headers keep theirs: get_statistics() compares them byte for byte.
++  if (type != OBUType::SEQUENCE_HEADER && !dynamic_cast<UnknownOBU*>(obu.get())) {
++    std::vector<uint8_t>().swap(obu->raw_payload_);
++  }
+   return obu;
  }
  

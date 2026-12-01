@@ -35,10 +35,15 @@ if (-not $Av2MuxDir) { Fail 'set -Av2MuxDir or $env:AV2MUX_DIR to the folder tha
 # The unpatched av2_mux links libisomediafile, whose license only covers MPEG-4 conformance products;
 # its log message names the libisomedia call, the patched one has no such string.
 $muxExe = Join-Path $Av2MuxDir 'av2_mux.exe'
-if ((Test-Path -LiteralPath $muxExe) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($muxExe)).Contains('MP4WriteMovieToFile')) {
+$muxText = if (Test-Path -LiteralPath $muxExe) { [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($muxExe)) } else { $null }
+if ($muxText -and $muxText.Contains('MP4WriteMovieToFile')) {
     Fail "$muxExe uses libisomediafile; build av2_mux with third_party\av2-tools\av2-tools-celv2.patch"
 }
-# Needed by dumpbin /dependents of celv2enc.exe and av2_mux.exe; the api-ms-win-crt-* ones ship with Windows 10+.
+# The zip ships third_party\av2-tools' patch and README (the streaming writer); only that patch's av2_mux has this message.
+if ($muxText -and -not $muxText.Contains('add_sample() called before open()')) {
+    Fail "$muxExe is not built from third_party\av2-tools\av2-tools-celv2.patch (see third_party\av2-tools\README.txt)"
+}
+# Needed by dumpbin /dependents of celv2enc.exe (av2_mux.exe is built /MT); the api-ms-win-crt-* ones ship with Windows 10+.
 $crt = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
 $tp = Join-Path $gui 'third_party\av2-tools'
 # source -> path inside the zip

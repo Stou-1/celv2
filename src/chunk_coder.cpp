@@ -166,6 +166,13 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
   const int bframes = a.bframes;
   gop_trial_ = lc_.gop_trial;  // per chunk: a trial lost to a failure is not lost for the chunks this worker takes next
   fif_ = lc_.fif;
+  // Every chunk codes as on a new ChunkCoder, so --workers N gives the bytes of 1: a used state's frame buffers hold old
+  // pixels below the frame, which AVM's optical-flow prediction leaves unwritten (subblocks outside the frame) and the
+  // transform choice reads with the rest of the transform unit.
+  if (coded_)
+    for (Pipeline* p : {pipe_.get(), other_.get(), trial_.get()})
+      if (p) p->fresh();
+  coded_ = true;
   const bool keep_recons = a.psnr || a.recon || gop_trial_;
   // W3: off frames (a group still being coded) are ahead of the next unit's q(0); only this thread moves it.
   size_t off = 0;
@@ -541,6 +548,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     const size_t leaves = m8 - 1 - mids_of(m8).size();
     const size_t copies = a.parallel_b && leaves > 1 ? leaves - (a.leaf_slot ? 1 : 0) : 0;  // code_group()'s most
     pipe_->warm_async(copies);
+    if (fif_ == 1 && other_) other_->warm_async(copies);  // an earlier chunk's, made fresh: its shadows as prep's
     if (fif_ == 1 && !other_)
       prep = std::async(std::launch::async, [this, copies, test_fail, desc = pipe_->engine_description()] {
         if (test_fail == 1) throw std::runtime_error("CELV2_TEST_FIF_FAIL=1 is set");

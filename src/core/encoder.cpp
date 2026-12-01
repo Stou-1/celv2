@@ -2670,7 +2670,8 @@ int c1b_unit(int cli) {
 }
 // X_C1B's counts over the final codings, printed to stderr at exit: inter area (pixels), area taken from skip mode /
 // singles / NEW compound blocks, NEW compound blocks with use_optflow 1 / 0, use_optflow symbols' bits, taken blocks'
-// bits (milli-bits).
+// bits (milli-bits). With --gop-trial they (and c1b_unscored) also count the discarded coding of each tried mini-GOP:
+// the counters are process-wide, and per-pipeline counts kept only for the winner were judged not worth the code.
 std::atomic<long long> c1b_count[8];
 // Thread seconds (summed over threads, ns) of X_C1B's work: the candidates' scoring (c1b_eval()), cell B's other form
 // coded, the offer coded, the decided block coded again after a coding that lost; and blocks the limit below skipped.
@@ -2687,7 +2688,8 @@ struct C1bPrint {
                    c1b_ns_form.load() * 1e-9, c1b_ns_offer.load() * 1e-9, c1b_ns_back.load() * 1e-9);
     }
     if (c1b_unscored.load())
-      std::fprintf(stderr, "c1b: limit: %lld inter blocks coded outside the --skip-txfm trial (--skip-txfm 0): no offer, no cell B\n",
+      std::fprintf(stderr, "c1b: limit: %lld inter blocks coded outside the --skip-txfm trial (--skip-txfm 0): no offer, no cell B"
+                           " (with --gop-trial the count includes the discarded trial codings)\n",
                    c1b_unscored.load());
   }
 } c1b_print;

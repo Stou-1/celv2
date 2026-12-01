@@ -20,8 +20,9 @@ shipped: celv2enc loads the system's vulkan-1.dll (installed with the GPU driver
 uses the CPU when there is none.
 
 Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)
-  Used by celv2enc.exe and av2_mux.exe. Redistributed unchanged from Visual Studio's "VC\Redist"
-  folder, as allowed by Microsoft's Visual Studio license terms for redistributable files.
+  Used by celv2enc.exe; av2_mux.exe has the runtime built in (/MT). Redistributed unchanged from
+  Visual Studio's "VC\Redist" folder, as allowed by Microsoft's Visual Studio license terms for
+  redistributable files.
   Copyright (c) Microsoft Corporation.
 
 av2_mux.exe
