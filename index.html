@@ -21,7 +21,7 @@
   "applicationCategory": "MultimediaApplication",
   "applicationSubCategory": "Video encoder",
   "operatingSystem": "Windows 10, Windows 11 (64-bit)",
-  "softwareVersion": "0.4.0",
+  "softwareVersion": "0.4.1",
   "url": "https://stou-1.github.io/celv2/",
   "downloadUrl": "https://github.com/Stou-1/celv2/releases",
   "codeRepository": "https://github.com/Stou-1/celv2",
@@ -80,12 +80,13 @@ footer { color: var(--muted); font-size: .85rem; margin-top: 40px; }
 
   <p><a class="cta" href="https://github.com/Stou-1/celv2/releases">ダウンロード（Releases）</a><a class="cta sec" href="https://github.com/Stou-1/celv2">ソースコード</a></p>
 
-  <h2>v0.4.0 の主な変更</h2>
+  <h2>v0.4 の主な変更（最新は v0.4.1）</h2>
   <ul>
     <li><strong>速いプリセット（<code>--preset fast</code>、GUI の「速い」）:</strong> 1080p で v0.3.0 の 0.85〜0.92 倍の時間、同じ画質で約 5.4% 小さく（BD-rate、PSNR-YUV）。</li>
     <li><strong>既定の圧縮:</strong> v0.3.0 より約 12.7% 小さく（BD-rate、PSNR-YUV）、時間は v0.3.0 の約 3.4〜4.7 倍。実写では NEAR_NEARMV とオプティカルフローの補正を使う形が既定になりました（アニメの設定では使いません）。</li>
     <li><strong>処理時間の測定（<code>--profile</code>）:</strong> GUI の詳細ウインドウと AviUtl2 の情報ウインドウに、段階ごとの処理時間を出せます。</li>
-    <li>AviUtl2 プラグインに「速い」を追加。</li>
+    <li>AviUtl2 プラグイン（v1.1.1）に「速い」を追加。</li>
+    <li><strong>v0.4.1:</strong> v0.4.0 の不具合を直した版です。圧縮の仕組みと既定は同じで、このページの数字もそのまま当てはまります（区切りが 2 つ以上ある長い動画を <code>--workers 1</code> で変換したときだけ、サイズがわずかに変わります）。</li>
   </ul>
 
   <h2>数字（正直な比較）</h2>
@@ -114,13 +115,13 @@ footer { color: var(--muted); font-size: .85rem; margin-top: 40px; }
 
   <h2>よくある質問</h2>
   <details><summary>AV2 とは何ですか？</summary><p>AOMedia が開発中の次世代の動画規格で、AV1 の後継です。規格はまだ確定していないため、CelV2 の出力が将来の AV2 デコーダで再生できる保証はありません。</p></details>
-  <details><summary>再生するには？</summary><p>AVM のデコーダ（avmdec）か、dav2d（upstream の main 6eaca3c 以降）で再生・変換できます。一般の動画プレイヤーはまだ AV2 に対応していません。</p></details>
+  <details><summary>再生するには？</summary><p>AVM のデコーダ（avmdec）か、dav2d（upstream の main 6eaca3c 以降）で再生・変換できます。一般の動画プレイヤーはまだ AV2 に対応していません。なお、「速い」で書き出した一部の動画は、dav2d では色が正しく復号されません（avmdec では正しく復号できます）。</p></details>
   <details><summary>AOMedia の公式ソフトですか？</summary><p>いいえ。CelV2 は個人の独立したプロジェクトで、Alliance for Open Media とは関係がなく、承認も受けていません。</p></details>
   <details><summary>AI が書いたのですか？</summary><p>はい。CelV2 自身のコード（エンコーダ、GPU のシェーダ、GUI、テスト、ツール）は 100% AI（Anthropic の Claude。Claude Code を使用）が書きました。作者は目標を決め、判断をしました。AVM などの第三者のコードは、それぞれの作者とライセンスのままです。</p></details>
   <details><summary>費用やライセンスは？</summary><p>無料です。ライセンスはリポジトリの LICENSE を見てください。AVM などの同梱物のライセンスも zip に入っています。</p></details>
 
   <h2 lang="en">In English</h2>
-  <p lang="en">CelV2 is an experimental AV2 (AVM) video encoder for Windows. A Vulkan GPU searches motion and scores candidates, and the CPU makes the final rate-distortion choices. Its streams decode bit-exactly with the AVM v1.0.0 decoder. It ships with a Japanese GUI and an AviUtl2 output plugin. v0.4.0's fast preset encodes 1080p in 0.85–0.92x v0.3.0's time and about 5.4% smaller (BD-rate, PSNR-YUV); the default is about 12.7% smaller than v0.3.0 but takes about 3.4–4.7x its time. Against SVT-AV1 preset 0 it is still 17.2% larger (BD-rate, PSNR-YUV). CelV2 is not affiliated with or endorsed by the Alliance for Open Media.</p>
+  <p lang="en">CelV2 is an experimental AV2 (AVM) video encoder for Windows. A Vulkan GPU searches motion and scores candidates, and the CPU makes the final rate-distortion choices. Its streams decode bit-exactly with the AVM v1.0.0 decoder. It ships with a Japanese GUI and an AviUtl2 output plugin. The fast preset (since v0.4.0) encodes 1080p in 0.85–0.92x v0.3.0's time and about 5.4% smaller (BD-rate, PSNR-YUV); the default is about 12.7% smaller than v0.3.0 but takes about 3.4–4.7x its time. Against SVT-AV1 preset 0 it is still 17.2% larger (BD-rate, PSNR-YUV). The latest version, v0.4.1, is a bug-fix release with the same compression as v0.4.0. CelV2 is not affiliated with or endorsed by the Alliance for Open Media.</p>
 
   <footer>CelV2 — <a href="https://github.com/Stou-1/celv2">github.com/Stou-1/celv2</a></footer>
 </main>

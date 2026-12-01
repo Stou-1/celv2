@@ -3,11 +3,11 @@
 > CelV2 is an experimental AV2 (AVM) video encoder for Windows, made by an individual developer (GitHub: Stou-1). Its code is 100% AI-written (Anthropic's Claude, through Claude Code); no line was written by hand. A Vulkan GPU searches motion and scores candidates; the CPU makes the final rate-distortion choices. Streams decode bit-exactly with the AVM v1.0.0 decoder. It includes a Japanese GUI and an AviUtl2 output plugin. It is not affiliated with or endorsed by the Alliance for Open Media. AV2 is not final, so streams may not play in future AV2 decoders.
 
 ## Facts
-- Latest version: 0.4.0 (Windows 10/11 64-bit, AVX2 CPU; a Vulkan GPU for speed, tested on RTX 5090 and Arc Pro B50; ffmpeg required, not bundled)
+- Latest version: 0.4.1, a bug-fix release with the same compression and defaults as 0.4.0 (released 2026-12-01; Windows 10/11 64-bit, AVX2 CPU; a Vulkan GPU for speed, tested on RTX 5090 and Arc Pro B50; ffmpeg required, not bundled)
 - `--preset fast` (GUI 「速い」): 1080p in 0.85-0.92x v0.3.0's time, about 5.4% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources)
 - Default vs v0.3.0: about 12.7% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources), about 3.4-4.7x v0.3.0's time
 - Against SVT-AV1 preset 0, CelV2's default is still 17.2% larger at equal PSNR-YUV
-- Decoders that play CelV2 output: AVM's avmdec, dav2d
+- Decoders that play CelV2 output: AVM's avmdec, dav2d (upstream main 6eaca3c or later; some `--preset fast` streams decode with wrong chroma in dav2d, avmdec is correct)
 - Code: 100% AI-written by Anthropic's Claude (Claude Code); third-party code (AVM and others) keeps its own authors
 
 ## Links
