@@ -454,7 +454,7 @@ medium: the engine's per-frame state (`launch()`, `prepare()`), memory for two R
 
 1. **md and yo 33f q130** (`--refs 7 --workers auto`, md with `--tune animation`): md5 equal to the default at the
    base commit (11-23: md d96fcf38…, yo 58fcd4c9…; re-taken there).
-2. **All 8 sources q130, 33f:** `g_ab`, `g_air`, `g_am30`, `g_ck`, `g_cr`, `g_md`, `g_pa`, `g_yo` (anime ones with
+2. **All 8 sources q130, 33f:** `g_ab`, `g_aa`, `g_am30`, `g_ck`, `g_cr`, `g_md`, `g_pa`, `g_yo` (anime ones with
    `--tune animation`, as the BD runs take them); md5 equal to the base's.
 3. **Determinism:** `--workers 1`, `2` and `auto`, three runs each, md and yo: one md5 per source across all nine.
 4. **Full ctest.**

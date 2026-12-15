@@ -19,10 +19,10 @@ constexpr double kPeriodicLow = 0.3, kPeriodicHigh = 0.7;
 constexpr float kMaxOffset = 35;   // 9 * kDeltaQRes - 1, the sb_dq range
 // Masking needs texture in absolute terms: a positive d is scaled from 0 at log2(E + 1) = kMaskLow
 // (variance 15) to 1 at kMaskHigh (255), psy-rd's flat and busy levels. Relative to the frame alone, a
-// soft cloud edge in a frame of sky (AIR OP: frame mean log2(E + 1) 2.0) was coarsened by up to 35
-// qindex. 2026-11-04, --paq 0.5, BD-rate XPSNR / SSIMULACRA2 against without: AIR +2.52 -> +2.00 /
-// +1.57 -> +1.57, AM -2.68 -> -2.90 / -1.74 -> -1.88, park_joy -8.79 -> -8.94 / -8.09 -> -8.35,
-// 吉村 and crowd_run within 0.05.
+// soft cloud edge in a frame of sky (anime A: frame mean log2(E + 1) 2.0) was coarsened by up to 35
+// qindex. 2026-11-04, --paq 0.5, BD-rate XPSNR / SSIMULACRA2 against without: anime A +2.52 -> +2.00 /
+// +1.57 -> +1.57, anime B -2.68 -> -2.90 / -1.74 -> -1.88, park_joy -8.79 -> -8.94 / -8.09 -> -8.35,
+// live A and crowd_run within 0.05.
 constexpr double kMaskLow = 4, kMaskHigh = 8;
 
 // The largest normalized autocorrelation of the zero-mean samples v (w x h) over the lags 2..6 pixels

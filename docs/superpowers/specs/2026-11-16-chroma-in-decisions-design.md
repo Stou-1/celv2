@@ -9,7 +9,7 @@ user's rules: effort does not hold an item back; speed is set aside; PSNR-YUV 6:
   8 sources (120 frames, measured 2026-11-12), and the gap is +34.0% by YUV against +19.2% by Y (a9d5670).
 - The pass chooses partitions, modes, references and MVs on luma alone. The coder then codes chroma with whatever
   those choices give it. Per-unit chroma filters (648b2a7, -1.04%) repair some of it after the fact.
-- It was tried once as a switch, W4 (`CELV2_WIDE=4`), and lost: +6.29% in the mean, AM +23.5% by Y and +27.9% by
+- It was tried once as a switch, W4 (`CELV2_WIDE=4`), and lost: +6.29% in the mean, anime B +23.5% by Y and +27.9% by
   YUV, at q130 24% more bytes with luma level and U and V 0.3 dB down
   (docs/reports/2026-11-04-av1-gap-breakdown.md). The report gives a cause from reading the code, not measured.
   This design starts by measuring it.
@@ -28,11 +28,11 @@ user's rules: effort does not hold an item back; speed is set aside; PSNR-YUV 6:
 | 5 | Chroma's transform: the largest of the chroma block, no parts | The coder's choice of transform partition | minor |
 | 6 | No side bits for chroma (the chroma mode, CfL's parameters) | Coded | intra's chroma is free in bits |
 
-AM's result (more bytes at the same luma and worse chroma) is larger than any one row explains by reading. So:
+anime B's result (more bytes at the same luma and worse chroma) is larger than any one row explains by reading. So:
 
-## Step 0: find the cause on AM (half a day, no encoder change)
+## Step 0: find the cause on anime B (half a day, no encoder change)
 
-AM (g_am30), 33 frames, q130, `CELV2_WIDE=4` against off, on HEAD. From `gacct` and the decision maps:
+anime B (g_am30), 33 frames, q130, `CELV2_WIDE=4` against off, on HEAD. From `gacct` and the decision maps:
 
 1. The area by block size, and the share under 8 (row 1's suspect: it rises).
 2. The share of intra area in inter frames (row 2's: it falls) and of compound.
@@ -86,7 +86,7 @@ Where it sits with the other items:
 
 | | Line |
 |---|---|
-| After step 0 and part 1 alone | AM no worse than +1% YUV (it was +27.9%): the loss is explained. Else stop and write what step 0 found |
+| After step 0 and part 1 alone | anime B no worse than +1% YUV (it was +27.9%): the loss is explained. Else stop and write what step 0 found |
 | Gate, all parts, the best cell of the sweep | YUV mean -0.5% or better; U's and V's BD-rate each better than Y's |
 | PSNR-Y | no source over +1% |
 | SSIMULACRA2 | mean no worse than 0%; a source over +1% named |

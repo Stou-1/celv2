@@ -21,12 +21,12 @@ gains, and the ledger that keeps the account.
 
 | Name | Source | Settings |
 |---|---|---|
-| S1 | AM, 600 frames 1080p (6 scenes) | `--tune animation` |
-| S2 | the three 600-frame mixed stretches of the `--preset max` measurements (Angel Beats from 155 s, AIR from 54 s, Dragon Maid from 65 s) | `--tune animation` |
-| S3 | AM 4K, 120 frames (`g_am30_4k`) | `--tune animation` |
+| S1 | anime B, 600 frames 1080p (6 scenes) | `--tune animation` |
+| S2 | the three 600-frame mixed stretches of the `--preset max` measurements (anime F from 155 s, anime A from 54 s, anime D from 65 s) | `--tune animation` |
+| S3 | anime B 4K, 120 frames (`g_am30_4k`) | `--tune animation` |
 | S4 | as S1 | `--preset max` |
 
-吉村, 120 frames, is recorded as the single-scene live-action reference.
+live A, 120 frames, is recorded as the single-scene live-action reference.
 
 **Recorded:**
 - wall time and fps;

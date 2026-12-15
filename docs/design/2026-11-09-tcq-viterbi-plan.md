@@ -150,11 +150,11 @@ CMake:
 A second step body without the NE/Z min. Per lane, E = (P + selD) + selW, with the z bits taken from the pre-pass. The branch is per (odd c, c-1) pair, on a flag the pre-pass sets.
 v1, trivially exact: both quantizers have base 0 and the pair excludes eob-1, so NE is missing, Z is the only even, and no fresh start exists (e >= first > 0.5 implies base_q1 >= 1).
 v2: Z or NE dominates for every P <= B. B is the sum of each position's largest finite candidate. The test is |(dz+wz) - (ned+nwb)| > 8*2^-53*(2B + both sums), plus the rounding of the sums. Rounding is monotone and the two-add error is at most 2u(P+d+w). Undecided pairs take the general body.
-The chain drops from add,add,min,min to add,add,min on !pass. Under pass, an eligible position needs the fresh min in series again, so it mainly helps 吉村/film.
+The chain drops from add,add,min,min to add,add,min on !pass. Under pass, an eligible position needs the fresh min in series again, so it mainly helps live A/film.
 
 **docs/design/speed-budget.md, docs/design/tried-not-kept.md, docs/reports/ (new report)**
 
-A Saved row with commit, S1-S4/吉村 CPU a frame and fps, and CELV2_RD_TIMES Viterbi/prep/back before and after. A tried-not-kept row for every variant dropped (fold vs plain fresh min, chunk vs fused, dequant fusion, phase 3 v1/v2), with its bench numbers.
+A Saved row with commit, S1-S4/live A CPU a frame and fps, and CELV2_RD_TIMES Viterbi/prep/back before and after. A tried-not-kept row for every variant dropped (fold vs plain fresh min, chunk vs fused, dequant fusion, phase 3 v1/v2), with its bench numbers.
 
 ### Exactness
 
@@ -197,13 +197,13 @@ Correctness:
   - tcq_end_cost at every end on 8x8/16x16 and 16 random ends on larger sizes.
   - Distributions: all zero; mostly under one step (as test_transform.cpp:131); a few steps; |coeff| >= max_level*step (to hit b >= M); >= 256 steps (level_bits_of); exact multiples and half multiples of the step; a lone coefficient at each of the first 64 scan indices; all positions significant.
   - Compares eob, memcmp of the cost, qcoeff[n] and dqcoeff[n].
-- tcq_bench check on dumps (33 frames each, q130, --refs 7): AM --tune animation (pass), 吉村 --tune film (!pass), Dragon Maid and AIR animation, AM --rd-zero 0, AM --psy-trellis 0.25 (psy > 0). Records are checked against the ref and against the recorded outputs, so the ref copy is proven to match the encoder build. Required: 0 mismatches.
+- tcq_bench check on dumps (33 frames each, q130, --refs 7): anime B --tune animation (pass), live A --tune film (!pass), anime D and anime A animation, anime B --rd-zero 0, anime B --psy-trellis 0.25 (psy > 0). Records are checked against the ref and against the recorded outputs, so the ref copy is proven to match the encoder build. Required: 0 mismatches.
 - Existing suite unchanged, especially test_transform.cpp:119-182 (the rd-zero oracle), :184-201 (cost-only equals quantize) and test_psy.
 
 Measurement:
-- tcq_bench time on AM and 吉村 dumps, quiet machine, one pinned core, 7 alternating rounds, medians: ticks per Viterbi call and per step, by tx size. Run first on the old code alone, to get its cycles per step and the eob histogram.
+- tcq_bench time on anime B and live A dumps, quiet machine, one pinned core, 7 alternating rounds, medians: ticks per Viterbi call and per step, by tx size. Run first on the old code alone, to get its cycles per step and the eob histogram.
 - Encoder, per the speed-first spec's step 3:
-  - same md5 on S1-S4 and 吉村 at --workers auto --refs 7 --qindex 130, plus one 10-bit run, --device cpu and Vulkan (RTX 5090, B50); md5 spot checks with --psy-trellis 0.25 and --rd-zero 0/1;
+  - same md5 on S1-S4 and live A at --workers auto --refs 7 --qindex 130, plus one 10-bit run, --device cpu and Vulkan (RTX 5090, B50); md5 spot checks with --psy-trellis 0.25 and --rd-zero 0/1;
   - CELV2_RD_TIMES Viterbi/prep/back on S1, before and after;
   - CPU a frame and fps, old and new exe alternating, 3 rounds, medians. Kept if S1's CPU a frame drops by more than the 1% noise.
 
@@ -218,7 +218,7 @@ Everything below is an estimate; nothing was compiled, disassembled or run here.
 - If the bench shows today's step already under about 30 cycles, the saving is about 80 ms (4%).
 - The coder's tcq_cost gets the same kernel; its share is not measured.
 - Backtrack: within about ±10% of its 50 ms.
-- Phase 3: about 20-30% more off the new Viterbi time on !pass sources such as 吉村, little on S1.
+- Phase 3: about 20-30% more off the new Viterbi time on !pass sources such as live A, little on S1.
 - The thread_local step buffer: 24-44 RD threads a frame per worker each set up a 64 KB+ TLS block (pipeline.cpp:250-256), under 1 ms a frame, i.e. under 0.05% of CPU. Its real cost is footprint: 64 B a step overflows a 48 KB L1D past an eob of about 700. The new decisions take 4 B a step.
 
 ### Risks
@@ -238,10 +238,10 @@ Everything below is an estimate; nothing was compiled, disassembled or run here.
 
 ### Order
 
-0. CELV2_TCQ_DUMP, tools/tcq_ref.cpp and tools/tcq_bench (self/check/time). No byte change. Dump AM, 吉村, DM, AIR, plus the psy and rd-zero-0 variants. Time the old code: cycles per step, eob histogram, zero-region and eligible shares. If the old step is already under about 25 cycles, stop and record it in tried-not-kept.
-1. Core rewrite as one unit, for tcq_levels and tcq_cost: pre-pass (chunks of 64), tcq_step with the two layouts and min_pd, the fresh start merged into the odd sums, bit decisions on the stack (thread_local removed), table backtrack, dequant unchanged. Gate: bench check 0 mismatches and self passes; bench time faster on both AM and 吉村 dumps; then the encoder A/B (same md5 everywhere; S1 CPU a frame better than 1%).
+0. CELV2_TCQ_DUMP, tools/tcq_ref.cpp and tools/tcq_bench (self/check/time). No byte change. Dump anime B, live A, DM, anime A, plus the psy and rd-zero-0 variants. Time the old code: cycles per step, eob histogram, zero-region and eligible shares. If the old step is already under about 25 cycles, stop and record it in tried-not-kept.
+1. Core rewrite as one unit, for tcq_levels and tcq_cost: pre-pass (chunks of 64), tcq_step with the two layouts and min_pd, the fresh start merged into the odd sums, bit decisions on the stack (thread_local removed), table backtrack, dequant unchanged. Gate: bench check 0 mismatches and self passes; bench time faster on both anime B and live A dumps; then the encoder A/B (same md5 everywhere; S1 CPU a frame better than 1%).
 2. Bench-only variants of step 1, each kept only if it gains on both dumps: (a) the merged fresh start against the plain min_pd(fx, trellis); (b) pre-pass in chunks of 64 against the whole block against fused per group of 4; (c) dequant fused into the backtrack. Ledger row after the encoder A/B of the kept combination.
-3. Phase 3: decided even choice. v1 (zero-region pairs) first, then v2 (error-bound dominance). Kept only if 吉村's dump gains and AM's does not lose; then its own encoder A/B and ledger row.
+3. Phase 3: decided even choice. v1 (zero-region pairs) first, then v2 (error-bound dominance). Kept only if live A's dump gains and anime B's does not lose; then its own encoder A/B and ledger row.
 4. Report, ledger rows and tried-not-kept rows for every dropped variant.
 
 ## Review
@@ -260,7 +260,7 @@ Other problems:
 - The uop count is low. By my count the pre-pass is about 37-40 uops a position: 5 gathers per group of 4, and per quantizer cvtt, ten integer ops, two cvtdq2pd, two d2 (5 ops each), two widen+blend, two bits() with gather, movemask, branch and mul, plus 6 stores. The step is about 50 uops (!pass, kTrack) or about 78 (pass). That totals about 87-117 uops a step, not 60-75.
 - SMT is not modelled. The RD pass runs on both hardware threads of each core (pipeline.cpp:251-254). A bench pinned to one core with an idle sibling rewards chain-latency cuts that a loaded core partly hides. Under full SMT load, the aggregate gain follows uops and mispredicts.
 - Gathers on AMD are not considered. CelV2 is public (v0.2.0 on GitHub). The design names only Intel's GDS fix, but vgatherdpd is slow on Zen 2/3. With 5 gathers per 4 positions, the pre-pass could lose to today's scalar tcq_cands there.
-- Phase 3 v1's expected gain is mis-attributed. By the design's own argument, v1 pairs have no eligible position (e < 0.5 < first = 0.55, quant.cpp:81). So under pass the fresh min is also absent there, and v1 helps S1 as much as 吉村. It is v2 that gains nothing at eligible positions under pass. Phase 3's per-pair branch is data-dependent, and a mispredict at each zero/nonzero transition can eat the 4 cycles it saves.
+- Phase 3 v1's expected gain is mis-attributed. By the design's own argument, v1 pairs have no eligible position (e < 0.5 < first = 0.55, quant.cpp:81). So under pass the fresh min is also absent there, and v1 helps S1 as much as live A. It is v2 that gains nothing at eligible positions under pass. Phase 3's per-pair branch is data-dependent, and a mispredict at each zero/nonzero transition can eat the 4 cycles it saves.
 - The measured 320 ms covers tcq_levels only: the RdTimer emplaces are at quant.cpp:166/194/245, and tcq_cost (:307-379) has none. The coder's tcq_cost share is unmeasured. The sampler ranks it above tcq_levels (speed-step0.md:121), while the profile puts all of the coder's transforms and quantization at 5-9%.
 - A smaller variant is missing (shortest-diff check). In today's lo/hi layout, values could be computed by min_pd, with the LT/LE take mask and the step[] blendv kept off the chain. That removes the three blendv from the chain (about 18 cycles against the design's 13-17) in roughly 20 lines, leaving step[] and the backtrack untouched. Without it in the bench, the two-phase rewrite's own share is unknown.
 - The dump hook uses a global atomic counter hit on every call by 44+ RD threads, which causes cache-line contention while dumping. It only applies when the dump is on, so it is minor.

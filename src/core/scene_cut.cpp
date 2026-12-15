@@ -174,7 +174,7 @@ bool SceneCutDetector::test(const Frame420* next) {
   }
   if (d <= 20 || d <= 4 * (base + 1)) return false;
   if (prev2_.size() == cur_.size() && mad(prev2_, cur_) <= 20) return false;
-  // A new drawing over a still part of the shot: a P frame. 0.25 (C3), not 0.5: S1 -1.18% BD-rate, S2 AIR +0.04%.
+  // A new drawing over a still part of the shot: a P frame. 0.25 (C3), not 0.5: S1 -1.18% BD-rate, S2 anime A +0.04%.
   if (unchanged_inside(prev_, cur_, cw_) > 0.25) return false;
   return !next || mad(cur_, cells(*next)) < d / 2;
 }

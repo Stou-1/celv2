@@ -167,7 +167,7 @@ Measurement on a quiet machine (no other GPU process; check the per-PID GPU coun
 - engine_bench g33_am30 1080p, 30 frames, refs 7, and a16k 9 frames, refs 4.
 - Primary: untimed wall ms/frame per GPU. Secondary: CELV2_VK_TIMES per kernel, totals divided by launches (frames - refs), not by frames.
 - Whole-encode fps on S1 and a16k, per spec step 5 (lines 112-113).
-- md5 identical on S1-S4 and 吉村 for --device cpu, the RTX 5090 and the B50.
+- md5 identical on S1-S4 and live A for --device cpu, the RTX 5090 and the B50.
 
 Keep a change only if neither GPU is slower in engine time and fps. If the B50 proves power-limited, judge it by its engine wall time and encode fps, not by the per-kernel stamps.
 

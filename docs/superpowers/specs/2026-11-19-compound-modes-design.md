@@ -19,7 +19,7 @@ avmenc's own streams against CelV2's (0-C; % of the inter area, anime / live act
 | Difference-weighted | 7.3 / 8.4 | off |
 | CWP | 6.3 / 2.7 | off |
 | AMVD in compound | 10.0 / 15.6 | off |
-| Same-reference compound | Angel Beats 12.2 | throws |
+| Same-reference compound | anime F 12.2 | throws |
 
 CelV2 can say "two references" in two ways only: skip mode (no residual, no choice of anything) or
 NEW_NEWMV / JOINT_NEWMV (one or two MV differences paid). The cheap middle, two MVs taken from the list

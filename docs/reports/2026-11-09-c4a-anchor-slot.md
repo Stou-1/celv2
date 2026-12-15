@@ -5,9 +5,9 @@ bytes as 64d49c4), RTX 5090.
 
 ## Verdict
 
-**Kept. BD-rate -1.46% mean, every source better (worst chika -0.55%), no CPU.**
+**Kept. BD-rate -1.46% mean, every source better (worst anime E -0.55%), no CPU.**
 
-| BD-rate, global PSNR-Y, 120 frames, q100-190, `--refs 7` | AIR | Dragon Maid | AM | chika | Angel Beats | 吉村 | crowd_run | park_joy |
+| BD-rate, global PSNR-Y, 120 frames, q100-190, `--refs 7` | anime A | anime D | anime B | anime E | anime F | live A | crowd_run | park_joy |
 |---|---|---|---|---|---|---|---|---|
 | new against old | -2.14 | -0.59 | -1.99 | -0.55 | -1.76 | -0.62 | -2.09 | -1.95 |
 
@@ -41,6 +41,6 @@ python -I tools/c17/bd_run.py old.exe new.exe sources work 120
 ## G2.1 on top: skip-mode trials predicted with the SHARP filter
 
 The decoder predicts skip mode with MULTITAP_SHARP (set_default_interp_filters()); BlockWriter::choose_skip_mode()
-scored the candidates with the frame's filter. One line. Against C4(A), the same runs: **-0.09% mean** (AM -0.38,
-Angel Beats -0.21, park_joy -0.16, crowd_run -0.13, AIR +0.23%); S1 CPU a frame 1979 -> 1982 ms (2 rounds each).
+scored the candidates with the frame's filter. One line. Against C4(A), the same runs: **-0.09% mean** (anime B -0.38,
+anime F -0.21, park_joy -0.16, crowd_run -0.13, anime A +0.23%); S1 CPU a frame 1979 -> 1982 ms (2 rounds each).
 Kept: the scoring now matches what is coded.

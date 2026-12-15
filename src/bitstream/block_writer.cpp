@@ -224,7 +224,7 @@ using celv2::mvd_comp_bits;  // gpu/inter_common.h
 constexpr double kRdBitWeight = 0.05;
 // How many of the SATD search's joint luma modes the RD search re-scores (BlockWriter::set_intra_rd),
 // mode and line bits at kRdBitWeight. One frame q100-190 against the SATD search alone (Flash f20 /
-// f100 / AIR / AM / Dragon Maid): 4 at 0.2 -9.3 / -10.5 / -3.0 / -3.7 / -3.9%; from there 2 / 8 +1.8 /
+// f100 / anime A / anime B / anime D): 4 at 0.2 -9.3 / -10.5 / -3.0 / -3.7 / -3.9%; from there 2 / 8 +1.8 /
 // -0.5% on average, 0.1 / 0.3 -2.2 / +3.0%, 0.05 -3.0%, 0.05 and 8 / 12 / all -4.2 / -4.6 / -4.4%.
 constexpr int kRdModes = 12;
 
@@ -711,7 +711,7 @@ void BlockWriter::intra_modes(const BlockDecision& d) {
         if (cfl_ok && fits64) {
           mbmi->cfl_idx = CFL_DERIVED_ALPHA;
           // The estimate predicts from the source luma (UvCost), better than the reconstruction it
-          // will be: x1.2 its SATD (33 frames 1080p q100-190, YUV 6:1:1 BD-rate AM / live action / AIR:
+          // will be: x1.2 its SATD (33 frames 1080p q100-190, YUV 6:1:1 BD-rate anime B / live action / anime A:
           // x1 +0.65 / +1.78 / -7.39%, x1.2 0.00 / +1.22 / -6.42%, x1.5 +0.03 / +0.26 / -1.39%).
           const double kc = cfl_factor_;
           const double bits = symbol_bits(cfl_cdf, 1) + (mh_switch ? symbol_bits(ec_ctx->cfl_mhccp_cdf, 0) : 0) +

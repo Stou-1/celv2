@@ -50,38 +50,38 @@ struct SeqConfig {
   bool flex_mv = true;
   bool tcq = true;   // trellis coded quantization of luma
   // Intra secondary transform on luma (intra and inter blocks), chosen per transform block by RD cost
-  // (33 frames 1080p q100-190: AM demo -0.27%, live action -0.27%, AIR OP -1.70% BD-rate, same speed).
+  // (33 frames 1080p q100-190: anime B demo -0.27%, live action -0.27%, anime A -1.70% BD-rate, same speed).
   bool ist = true;
   // Loop restoration on luma after CDEF and CCSO (CodecState::restore()): each 128x128 unit off,
   // pixel-classified Wiener (PC_WIENER) or a Wiener filter fitted per pixel class (WIENER_NONSEP).
   // PC_WIENER alone when first measured: 33 frames 1080p q100-190, BD-rate Y /
-  // YUV 6:1:1: AM demo -0.58 / -0.44%, live action -2.00 / -1.63%, AIR OP -0.69 / -0.36%, 0.91x the speed.
+  // YUV 6:1:1: anime B demo -0.58 / -0.44%, live action -2.00 / -1.63%, anime A -0.69 / -0.36%, 0.91x the speed.
   bool lr = true;
   // With lr: chroma loop restoration, the nonseparable Wiener filter (WIENER_NONSEP, from the chroma
   // and the luma) by least squares, in units of 64, 128 or 256: each unit off, the frame's filter or its
   // own taps coded against the unit bank, the plane without restoration on frames where it does not
   // pay. The frame filter alone when first measured: 33 frames 1080p q100-190, BD-rate
-  // Y / YUV 6:1:1: AM demo -0.06 / -0.70%, live action -0.17 / -0.85%, AIR OP -0.11 / -1.71%,
-  // kaguya -0.01 / -0.52%.
+  // Y / YUV 6:1:1: anime B demo -0.06 / -0.70%, live action -0.17 / -0.85%, anime A -0.11 / -1.71%,
+  // anime C -0.01 / -0.52%.
   bool lr_uv = true;
   // Chroma from luma with the derived scaling factors (CFL_DERIVED_ALPHA), searched with the chroma
-  // modes. On with --tune animation (33 frames 1080p q100-190, BD-rate Y / YUV 6:1:1: AIR OP -4.82 /
-  // -6.42%, AM demo +0.04 / 0.00%, kaguya 0.00 / -0.06%); live action +0.26 / +1.22%.
+  // modes. On with --tune animation (33 frames 1080p q100-190, BD-rate Y / YUV 6:1:1: anime A -4.82 /
+  // -6.42%, anime B demo +0.04 / 0.00%, anime C 0.00 / -0.06%); live action +0.26 / +1.22%.
   bool cfl = false;
   // Cross-chroma transform: U and V coefficients rotated together, the angle chosen per chroma
   // transform block (TileCoder::residual_code_uv()). 33 frames 1080p q100-190, BD-rate Y / YUV 6:1:1:
-  // AM demo -0.40 / -2.34%, live action -0.02 / -0.52%, AIR OP -1.04 / -3.31%, kaguya -1.02 / -1.98%,
+  // anime B demo -0.40 / -2.34%, live action -0.02 / -0.52%, anime A -1.04 / -3.31%, anime C -1.02 / -1.98%,
   // the same speed.
   bool cctx = true;
   // Multi-hypothesis cross-component prediction (CfL with a filter fitted to the neighbours, one of
   // three directions), searched with the chroma modes like CfL (x1.2 its SATD). On without CfL (33
-  // frames 1080p q100-190, BD-rate Y / YUV 6:1:1: AIR OP -2.04 / -2.65%, AM demo +0.09 / +0.04%, live
-  // action 0.00 / +0.01%, kaguya -0.04 / -0.23%); with CfL (--tune animation) AIR OP +0.99 / +0.92%.
+  // frames 1080p q100-190, BD-rate Y / YUV 6:1:1: anime A -2.04 / -2.65%, anime B demo +0.09 / +0.04%, live
+  // action 0.00 / +0.01%, anime C -0.04 / -0.23%); with CfL (--tune animation) anime A +0.99 / +0.92%.
   bool mhccp = true;
   // Inter-intra: a single-reference block's prediction blended with a smooth intra prediction
   // (DC / V / H / SMOOTH), chosen per block by its luma RD cost (BlockWriter::inter_block_mode_info()).
-  // Off: 33 frames 1080p q100-190, BD-rate Y AM demo +0.05%, live action +0.12%, AIR OP +0.38%,
-  // kaguya +0.32% (docs/design/tried-not-kept.md).
+  // Off: 33 frames 1080p q100-190, BD-rate Y anime B demo +0.05%, live action +0.12%, anime A +0.38%,
+  // anime C +0.32% (docs/design/tried-not-kept.md).
   bool interintra = false;
   // --warp: WARP_NEWMV blocks coding a rotation / zoom model (WARP_DELTA), fitted to the decision
   // engine's 8x8 MVs (BlockWriter::choose_warp()).

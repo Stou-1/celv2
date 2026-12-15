@@ -21,12 +21,12 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'scripts'))
 from bdrate import bd_rate  # noqa: E402
 
-SOURCES = [('air', 'g_air.y4m', True), ('md', 'g_md.y4m', True), ('am', 'g_am30.y4m', True), ('ck', 'g_ck.y4m', True),
+SOURCES = [('aa', 'g_aa.y4m', True), ('md', 'g_md.y4m', True), ('am', 'g_am30.y4m', True), ('ck', 'g_ck.y4m', True),
            ('ab', 'g_ab.y4m', True), ('yo', 'g_yo.y4m', False), ('cr', 'g_cr.y4m', False), ('pa', 'g_pa.y4m', False)]
 QS = [100, 130, 160, 190]
-if os.environ.get('BD_SOURCES'):  # e.g. BD_SOURCES=s1:mxam600.y4m:1,s2air:s2_air600.y4m:1 (name:file:anime)
+if os.environ.get('BD_SOURCES'):  # e.g. BD_SOURCES=s1:mxam600.y4m:1,s2aa:s2_aa600.y4m:1 (name:file:anime)
     SOURCES = [(n, f, a == '1') for n, f, a in (x.split(':') for x in os.environ['BD_SOURCES'].split(','))]
-if os.environ.get('BD_ONLY'):  # e.g. BD_ONLY=air,ab: those sources only
+if os.environ.get('BD_ONLY'):  # e.g. BD_ONLY=aa,ab: those sources only
     SOURCES = [s for s in SOURCES if s[0] in os.environ['BD_ONLY'].split(',')]
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # the repo's parent
 SSIM2 = os.environ.get('CELV2_SSIM2') or os.path.join((os.environ.get('CELV2_BENCH') or os.path.join(ROOT, 'celv2-bench')), 'tools', 'ssimulacra2.exe')

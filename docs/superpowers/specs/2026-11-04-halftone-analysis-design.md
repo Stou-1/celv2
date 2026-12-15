@@ -4,7 +4,7 @@
 
 ## Why
 
-Dragon Maid OP (120 frames 1080p), CelV2 q130 against x264 crf 26 (about the same overall quality):
+anime D (120 frames 1080p), CelV2 q130 against x264 crf 26 (about the same overall quality):
 where a new picture with large halftone (screentone) fields appears, CelV2 trails by 3-7 dB:
 
 | Frame | CelV2 | x264 | x264's frame |
@@ -48,7 +48,7 @@ Which of these causes the loss is not known; this design measures first.
 
 ### Runs
 
-- CelV2: Dragon Maid OP, 120 frames, `--tune animation --refs 7 --qindex 130 --psnr --progress --recon`,
+- CelV2: anime D, 120 frames, `--tune animation --refs 7 --qindex 130 --psnr --progress --recon`,
   `CELV2_GOP_LOG=1`. Per frame: type, qindex and bytes (the `progress` lines), PSNR and SSIMULACRA2
   (from the recon).
 - x264: the same source at crf 26, with the settings of the comparison above (recorded in the report,
@@ -111,11 +111,11 @@ The diagnosis report becomes the evidence for their designs.
 
 ## Measure (stage 2)
 
-- **Goal:** on Dragon Maid frames 33, 55, 77, 100, CelV2 within 1 dB of x264 crf 26 at the same total
-  bytes, by PSNR and by SSIMULACRA2; and Dragon Maid's whole-clip BD-rate negative (global-MSE PSNR,
+- **Goal:** on anime D frames 33, 55, 77, 100, CelV2 within 1 dB of x264 crf 26 at the same total
+  bytes, by PSNR and by SSIMULACRA2; and anime D's whole-clip BD-rate negative (global-MSE PSNR,
   SSIMULACRA2).
-- **No harm elsewhere:** AIR OP, Dragon Maid, AM demo, chika, Angel Beats, 吉村, the cut-heavy AM 600
-  and Flash; 120 frames (600 for AM 600), `--refs 7`, qindex 100-190.
+- **No harm elsewhere:** anime A, anime D, anime B demo, anime E, anime F, live A, the cut-heavy anime B 600
+  and Flash; 120 frames (600 for anime B 600), `--refs 7`, qindex 100-190.
   - Global-MSE PSNR BD-rate within +0.5% on each.
   - SSIMULACRA2 BD-rate not positive on any.
   - Speed within -5%; a slowdown beyond it does not by itself drop the feature: the implementing session profiles the

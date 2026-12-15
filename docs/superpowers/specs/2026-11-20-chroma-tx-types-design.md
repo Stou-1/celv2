@@ -38,7 +38,7 @@ know what they do to chroma.
 
 ## Step 0 (kind 0-B, in 0-B's queue)
 
-avm0c's command with `--enable-chroma-dctonly=1` (av2/arg_defs.c:467) against avm0c; Dragon Maid and
+avm0c's command with `--enable-chroma-dctonly=1` (av2/arg_defs.c:467) against avm0c; anime D and
 crowd_run, 4 q, 33 frames. It bounds the tool in an encoder whose decisions know of it. It does not hold
 K1: the build is small and K1's own gate says more about CelV2.
 

@@ -8,14 +8,14 @@ candidate: encoder only, no format change, the user views before the default cha
 
 ## Why
 
-| 33 frames, q100-190, PSNR-Y BD-rate | AIR | DM | AM | chika | AB | 吉村 | cr | pa | Mean |
+| 33 frames, q100-190, PSNR-Y BD-rate | anime A | DM | anime B | anime E | AB | live A | cr | pa | Mean |
 |---|---|---|---|---|---|---|---|---|---|
 | W7a + b against off | -0.04 | -0.06 | -1.45 | -1.13 | -3.44 | +0.21 | +0.00 | -0.52 | **-0.80** |
 | W2, 3, 5, 6 | -4.38 | -3.68 | -4.43 | -3.97 | -8.02 | -3.30 | -1.92 | -2.30 | -4.00 |
 | W2, 3, 5, 6 + W7a + b | -3.81 | -3.90 | -6.27 | -4.58 | -10.99 | -4.45 | -2.04 | -2.95 | **-4.87** |
 
-- It adds 0.87 points on the wider search, on every source but AIR. 120 frames, the moving four: -1.01%.
-- Below the 1% bar alone, kept because Angel Beats and AM are avmenc's targets.
+- It adds 0.87 points on the wider search, on every source but anime A. 120 frames, the moving four: -1.01%.
+- Below the 1% bar alone, kept because anime F and anime B are avmenc's targets.
 - It is not the cause of the AV1 gap, and harder zeroing loses (tried-not-kept: x2, x4, W7c, W7f, `--bq` 8 and 0). Only x1
   stays.
 - W7b reruns the trellis up to five times a block: 1.3-2.4x alone, 25.88x to 37.17x on the wider search (under load).
@@ -59,15 +59,15 @@ Behind `CELV2_WIDE=7` with `X_W7P=1` until the default changes; off, the bytes a
 |---|---|---|
 | R1 | One pass against off, 33 frames, the eight sources, with the time | Mean -0.70% or better, no source 0.3 points worse than W7a + b. Else the fallback above, once |
 | R2 | W3 alone with and without it | `--preset max` has W3 without W2, 5, 6, so this is what max gains. Never measured |
-| R3 | `X_W7P=2`: key frames and anchors left out (`g_depth >= 2`), with W3 | AIR is the one source that loses on the wider search (-4.38 to -3.81), and it spends nearly everything on those frames. Kept if AIR gets 0.3 points back and the mean loses under 0.1 |
+| R3 | `X_W7P=2`: key frames and anchors left out (`g_depth >= 2`), with W3 | anime A is the one source that loses on the wider search (-4.38 to -3.81), and it spends nearly everything on those frames. Kept if anime A gets 0.3 points back and the mean loses under 0.1 |
 | R4 | The best of them, 120 frames, the eight sources: global-MSE PSNR, SSIMULACRA2 (every 4th frame), XPSNR, as `--psy-rd`'s measures | PSNR mean -0.7% or better, SSIMULACRA2 and XPSNR means 0 or better, no source over +1% by either. Else to the user with the numbers |
-| R4b | Added 2026-11-06 from R4. `CELV2_WIDE=7 X_W7P=1 --psy-trellis` 0.1 and 0.25, against off, 120 frames, as R4: crowd_run, park_joy, 吉村, AIR, AM, Angel Beats. No build | XPSNR and SSIMULACRA2 means 0 or better, no source over +1% by either, PSNR mean -0.5% or better. Reads with R5, it changes nothing alone |
-| R5 | The user's viewing, off against on: AM, Angel Beats, chika (flat gradients, where zeroing can band), AIR, at q130 and q160, and from R4 crowd_run at q160 | Stop here. Nothing changes before the user's word |
+| R4b | Added 2026-11-06 from R4. `CELV2_WIDE=7 X_W7P=1 --psy-trellis` 0.1 and 0.25, against off, 120 frames, as R4: crowd_run, park_joy, live A, anime A, anime B, anime F. No build | XPSNR and SSIMULACRA2 means 0 or better, no source over +1% by either, PSNR mean -0.5% or better. Reads with R5, it changes nothing alone |
+| R5 | The user's viewing, off against on: anime B, anime F, anime E (flat gradients, where zeroing can band), anime A, at q130 and q160, and from R4 crowd_run at q160 | Stop here. Nothing changes before the user's word |
 
 ## R1-R4 results (2026-11-06)
 
 Numbers: docs/reports/2026-11-04-av1-gap-breakdown.md, stage 2. R1 -1.09% passes. R2: W3 -2.93 to -4.17%. R3 dropped. R4 fails:
-XPSNR's mean is +1.47%, and over +1% are XPSNR AIR, 吉村, crowd_run, park_joy and SSIMULACRA2 crowd_run.
+XPSNR's mean is +1.47%, and over +1% are XPSNR anime A, live A, crowd_run, park_joy and SSIMULACRA2 crowd_run.
 
 | R4 means | PSNR-Y | SSIMULACRA2 | XPSNR-Y |
 |---|---|---|---|
@@ -79,8 +79,8 @@ Read from R4's streams (q130, q160; throwaway, not the bench's method):
 - **Not the frames.** Per-frame and global PSNR fall alike (crowd_run q160 -0.374, -0.371 dB), and XPSNR falls alike at every
   position in the group (-0.75 to -0.87 dB). So this is not `bench-global-psnr`'s per-frame averaging.
 - **Live action loses detail, anime does not, for the same error.** The added squared error is about the same (+9% on crowd_run
-  and AM). The high-pass energy kept against the source, in the blocks of middling activity where it falls most, at q160:
-  crowd_run 0.374 to 0.336 and 0.261 to 0.230, park_joy 0.336 to 0.298, 吉村 0.610 to 0.548. That is 10-12%. AM and Dragon Maid
+  and anime B). The high-pass energy kept against the source, in the blocks of middling activity where it falls most, at q160:
+  crowd_run 0.374 to 0.336 and 0.261 to 0.230, park_joy 0.336 to 0.298, live A 0.610 to 0.548. That is 10-12%. anime B and anime D
   lose about 1% in any band. The smoothest blocks are not where it happens: their error rises least (+3%).
 - **Not settled:** my rebuild of XPSNR's weights missed ffmpeg's level (crowd_run 32.86 against 28.63), so how much of XPSNR's
   loss sits in those blocks is not known. Only the plain error and detail above stand.
@@ -102,7 +102,7 @@ the detail reading above. No more runs for live action here: tried-not-kept's tr
 **The choices after R5 are the user's:**
 
 1. On for `--tune animation` only (recommended): the five anime sources gain by all three means, live action stays as it is.
-   AIR's XPSNR +1.25% and PSNR +1.04% stay over the line, so AIR's viewing decides this one. Anime without the tune gains nothing.
+   anime A's XPSNR +1.25% and PSNR +1.04% stay over the line, so anime A's viewing decides this one. Anime without the tune gains nothing.
 2. On everywhere: crowd_run's XPSNR +7.92% accepted because the viewing shows nothing.
 3. `--preset max` only, or not at all.
 
@@ -140,7 +140,7 @@ the tune gets it by `--rd-zero 1`.
 | 4 | `--tune animation` turns it on: the one line, tests or hashes that pin bytes change with this spec as the reason, docs/design/2026-10-30-tunes.md gets R6's table | After R6 and speed pass |
 
 - R6's reason: R1-R4 ran `--paq 0`, and the default is 0.25 now. Reading: means 0 or better by all three. A source over +1% goes
-  to the user with the numbers, AIR included: the viewing has already seen AIR, so it stops step 4 only if it grows past R4's
+  to the user with the numbers, anime A included: the viewing has already seen anime A, so it stops step 4 only if it grows past R4's
   +1.25%.
 - docs/design/tried-not-kept.md: "W7a + b x1 stays a default candidate" becomes the decision. A new row for live action: R4's
   table, trigger a price on zeroing that tells texture from noise.
@@ -171,4 +171,4 @@ the tune gets it by `--rd-zero 1`.
 - `skip_txfm` as a choice (W7d: a-c did not reach 1%).
 - Real bits in the trellis: `level_bits()` and `end_bits()` stay rough.
 - The trellis's bit weight: `kTcqBitWeight` was tuned without zeroing. Retune only if R4 suggests it, as its own row.
-- chika's -3.4% at `--bq` 8 and 0: a choice per source, its own look.
+- anime E's -3.4% at `--bq` 8 and 0: a choice per source, its own look.

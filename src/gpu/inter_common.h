@@ -35,13 +35,13 @@ CELV2_HD int subpel_px(const Plane& src, int y, int x, int qy, int qx) {
 
 constexpr int kMeRange = 8;
 // Level 0 (full resolution) searches +-8 around the coarser level's MV. 2026-11-02, with 5 levels and
-// kSubpelPenalty 16, 120 frames 1080p q100-190 against +-4 / 32, global PSNR-Y: Angel Beats -0.80%,
-// Dragon Maid -0.66%, 吉村 -0.61%, AIR -0.40%, chika -0.30%, AM -0.14%, crowd_run -0.10%, park_joy
-// -0.06%; Dragon Maid q130 about 4% slower. (With 3 levels, +-4 against +-8: 16K 1.52 -> 1.70 fps.)
+// kSubpelPenalty 16, 120 frames 1080p q100-190 against +-4 / 32, global PSNR-Y: anime F -0.80%,
+// anime D -0.66%, live A -0.61%, anime A -0.40%, anime E -0.30%, anime B -0.14%, crowd_run -0.10%, park_joy
+// -0.06%; anime D q130 about 4% slower. (With 3 levels, +-4 against +-8: 16K 1.52 -> 1.70 fps.)
 constexpr int kMeRange0 = 8;
-// 5 levels reach about +-250 px (3 reached +-52). 120 frames 1080p q100-190 against 3, global PSNR-Y: Dragon
-// Maid -10.0%, Angel Beats -5.1%, park_joy -1.3%, AM -1.2%, chika -0.9%, crowd_run -0.2%, 吉村 +0.1%, AIR +0.8%;
-// 4 levels at +-16 a level: -2.2% on average too, with more loss on AIR (+1.2%).
+// 5 levels reach about +-250 px (3 reached +-52). 120 frames 1080p q100-190 against 3, global PSNR-Y: anime D
+// -10.0%, anime F -5.1%, park_joy -1.3%, anime B -1.2%, anime E -0.9%, crowd_run -0.2%, live A +0.1%, anime A +0.8%;
+// 4 levels at +-16 a level: -2.2% on average too, with more loss on anime A (+1.2%).
 constexpr int kMeLevels = 5;
 constexpr int kInterBits = 3;  // bits charged for an inter (NEWMV) block
 constexpr int kMaxRefs = 7;    // AV2's INTER_REFS_PER_FRAME
@@ -168,8 +168,8 @@ CELV2_HD void me_refine(const Plane& cur, const Plane& ref, int bx, int by, int*
 // pcols x prows (nullptr at the top): the search runs around the two best different centres (by SAD)
 // of its MV under this block, its 4 neighbours and zero, all scaled to this level, and keeps the
 // cheaper result (2026-11-02, 120 frames 1080p q100-190 against the best centre only, global PSNR-Y:
-// Dragon Maid -1.80%, Angel Beats -0.79%, chika -0.62%, AM -0.52%, crowd_run -0.13%, AIR -0.08%,
-// park_joy +0.05%, 吉村 +0.15%; Dragon Maid q130 about 5% slower).
+// anime D -1.80%, anime F -0.79%, anime E -0.62%, anime B -0.52%, crowd_run -0.13%, anime A -0.08%,
+// park_joy +0.05%, live A +0.15%; anime D q130 about 5% slower).
 CELV2_HD void me_cell(const Plane& cur, const Plane& ref, int bx, int by, const int* pmx, const int* pmy,
                      int pcols, int prows, int* mvx, int* mvy, bool level0 = false) {
   int px = 0, py = 0, px2 = 0, py2 = 0;

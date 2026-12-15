@@ -4,16 +4,16 @@ Candidate C7(a) of docs/reports/2026-11-08-improvement-candidates.md. Against c9
 
 ## Verdict
 
-**Kept. BD-rate (global PSNR-Y, q100-190, `--refs 7`): S1 -5.97%, S2 AIR -1.91%, Angel Beats -1.13%; no CPU.**
+**Kept. BD-rate (global PSNR-Y, q100-190, `--refs 7`): S1 -5.97%, S2 anime A -1.91%, anime F -1.13%; no CPU.**
 
 | Source | Frames | BD-rate |
 |---|---|---|
-| S1 (AM 600, mxam600) | 600 | -5.97% |
-| S2 AIR (s2_air600) | 600 | -1.91% |
-| Angel Beats | 120 | -1.13% |
-| AIR, Dragon Maid, AM, chika, 吉村, crowd_run, park_joy | 120 | the same bytes (no shot under 9 frames) |
+| S1 (anime B 600, mxam600) | 600 | -5.97% |
+| S2 anime A (s2_aa600) | 600 | -1.91% |
+| anime F | 120 | -1.13% |
+| anime A, anime D, anime B, anime E, live A, crowd_run, park_joy | 120 | the same bytes (no shot under 9 frames) |
 
-The candidates report estimated S1 -1.5 to -3% and S2 AIR -0.5 to -1.5%; the measured gain is about twice that.
+The candidates report estimated S1 -1.5 to -3% and S2 anime A -0.5 to -1.5%; the measured gain is about twice that.
 
 ## The change (chunk_coder.cpp, the key frame's qindex)
 
@@ -31,5 +31,5 @@ The candidates report estimated S1 -1.5 to -3% and S2 AIR -0.5 to -1.5%; the mea
 ## Reproduce
 
 ```bash
-BD_SOURCES=s1:mxam600.y4m:1,s2air:s2_air600.y4m:1 python -I tools/c17/bd_run.py old.exe new.exe sources work 600
+BD_SOURCES=s1:mxam600.y4m:1,s2aa:s2_aa600.y4m:1 python -I tools/c17/bd_run.py old.exe new.exe sources work 600
 ```

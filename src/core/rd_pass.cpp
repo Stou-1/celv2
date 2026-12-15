@@ -58,7 +58,7 @@ constexpr int kCompoundBits = 36;
 constexpr double kPairRatio = 1.2;
 // The cost of a 64-wide or -high intra block, scaled: its estimate predicts all of it from the
 // outer edge, where the coder's 32x32 transforms predict from the parts before them. One frame,
-// q100-190, against no 64 intra blocks (AIR / Dragon Maid / AM / Flash f20 / f100): x1 -12.0 / -9.4 /
+// q100-190, against no 64 intra blocks (anime A / anime D / anime B / Flash f20 / f100): x1 -12.0 / -9.4 /
 // +0.1 / +1.9 / -0.9%, x1.1 -12.3 / -9.3 / -1.2 / +1.3 / -1.3%, x1.25 -9.7 / -9.3 / -1.4 / +1.1 / -1.2%;
 // +24 bits instead -10.4 / -8.9 / -0.0 / +1.5 / -1.5%. x1.1, as J + J / 10.
 int64_t intra64_scaled(int64_t j) { return rdi::add(j, j / 10); }
@@ -353,7 +353,7 @@ int satd_rank(const celv2::Plane& s, int x, int y, int w, int h, int pick) {
 // C20 (the speed-first spec's step 2): a residual this superblock has costed before takes the first call's cost
 // (the same size, residual and frame parameters give the same cost: the same bytes). Per thread, cleared per
 // superblock; off under --psy-rd / --psy-trellis (their costs read the source) and with CELV2_TX_MEMO=0.
-// Step 0: identical residuals were 38% of S1's transformed samples, 73% of Dragon Maid's.
+// Step 0: identical residuals were 38% of S1's transformed samples, 73% of anime D's.
 struct TxMemo {
   static constexpr uint32_t kSlots = 8192;               // a superblock costs about 1300 transforms (S1)
   static constexpr size_t kPool = size_t{1} << 20;       // stored samples, at most (2 MB)

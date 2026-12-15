@@ -46,7 +46,7 @@ The offset, in qindex (24 qindex double the quantizer step):
   texture, and plain variance AQ coarsens anime's lines.
 - **Halftone kept:** a positive d is scaled by (1 - k_p * p), p = clamp((P - P0) / (P1 - P0), 0, 1): a
   screentone field is busy by variance and has no dominant edge, but it covers large areas regularly and
-  its breaking up shows at once (Dragon Maid OP frames 33, 55, 77, 100: CelV2 q130 3-7 dB below x264
+  its breaking up shows at once (anime D frames 33, 55, 77, 100: CelV2 q130 3-7 dB below x264
   crf 26 there, at about the same overall quality).
 - **Dark areas:** `d -= S * k_l * max(0, (L0 - L) / L0)` (x264's aq-mode 3 idea), a small bias.
 - **Zero mean:** the frame's mean offset is subtracted, so a frame's bits stay about the same (no clash
@@ -102,7 +102,7 @@ measured with the rest, and vectorized or computed on 8x8-averaged lag sums if i
 
 ## Measure
 
-- Sources: AIR OP, Dragon Maid, AM demo, chika, Angel Beats (720p), 吉村 (live action), crowd_run,
+- Sources: anime A, anime D, anime B demo, anime E, anime F (720p), live A (live action), crowd_run,
   park_joy; 120 frames each, `--refs 7`, qindex 100 / 130 / 160 / 190; `--paq` 0.5, 1, 1.5 against 0.
 - SSIMULACRA2: every 4th frame (30) as PNG, mean score per point; the tool (libjxl's `ssimulacra2`,
   BSD-3, or `ssimulacra2_rs`, BSD-2) must be downloaded: the implementing session shows the user its
@@ -114,13 +114,13 @@ measured with the rest, and vectorized or computed on 8x8-averaged lag sums if i
   reports the two together; if none is found, it reports the
   loss to the user and asks them to decide; it does not drop the feature for speed on its own.
   Judged by the speed ledger's CPU time a frame (`--workers auto`), the agreed whole-video measure, not a
-  single encode's time. Result, decided 2026-11-05: `--paq 0.25` passes (S1 +0.9%, S2 +0.6 / +1.0%, 吉村
+  single encode's time. Result, decided 2026-11-05: `--paq 0.25` passes (S1 +0.9%, S2 +0.6 / +1.0%, live A
   +2.1%). The report's 1.03-1.14x is not the measure.
 - **Kept if:** at some strength, the mean BD-rate over the sources is negative by both SSIMULACRA2 and
-  XPSNR, and no source is worse than +1% by either; then the user views AIR OP, 吉村 and Dragon Maid's
+  XPSNR, and no source is worse than +1% by either; then the user views anime A, live A and anime D's
   halftone scenes (frames 33, 55, 77, 100) side by side (decoded files at one mid rate, with and
   without) before it goes into a tune or the default.
-- The halftone term on its own: Dragon Maid with k_p 1 against 0 at the chosen strength, PSNR and
+- The halftone term on its own: anime D with k_p 1 against 0 at the chosen strength, PSNR and
   SSIMULACRA2 of those four frames reported besides the BD-rates (the term must not make them worse than
   `--paq 0`).
 - Every strength or term dropped gets a row in docs/design/tried-not-kept.md.

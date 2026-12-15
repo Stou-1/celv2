@@ -144,7 +144,7 @@ frame and the coinciding root ARFs of md, am, yo, cr):
 ## Expectation
 
 From the oracle, not a guess, but for four sources and with avmenc's map: 0.7 to 0.9% YUV and 0.7 to 1.1%
-luma at 33 frames. What can take from it: CelV2's map will not equal avmenc's; ab, ck, air and pa were
+luma at 33 frames. What can take from it: CelV2's map will not equal avmenc's; ab, ck, aa and pa were
 not in the oracle; 33-frame SSIMULACRA2 has not predicted 120 frames well; and a key frame is a thirtieth
 of the scored frames at 120 where it was a ninth. Stale when adopted: X_TL and the trellis weight on key
 frames, `--deblock-search`'s offsets (the filter level follows the frame's q, not the block's).

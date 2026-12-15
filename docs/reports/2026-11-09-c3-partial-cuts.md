@@ -4,15 +4,15 @@ Candidate C3 (variant B) of docs/reports/2026-11-08-improvement-candidates.md. A
 
 ## Verdict
 
-**Kept. BD-rate (global PSNR-Y, q100-190, `--refs 7`, `--tune animation`): S1 -1.18%, S2 AIR +0.04%; no CPU.**
+**Kept. BD-rate (global PSNR-Y, q100-190, `--refs 7`, `--tune animation`): S1 -1.18%, S2 anime A +0.04%; no CPU.**
 
 | Source | Frames | BD-rate |
 |---|---|---|
-| S1 (AM 600, mxam600) | 600 | -1.18% |
-| S2 AIR (s2_air600) | 600 | +0.04% |
-| AIR, Dragon Maid, AM, chika, Angel Beats, 吉村, crowd_run, park_joy | 120 | the same bytes (no cut leaves 25-50% still) |
+| S1 (anime B 600, mxam600) | 600 | -1.18% |
+| S2 anime A (s2_aa600) | 600 | +0.04% |
+| anime A, anime D, anime B, anime E, anime F, live A, crowd_run, park_joy | 120 | the same bytes (no cut leaves 25-50% still) |
 
-The candidates report estimated S1 -0.5 to -3% and S2 AIR -0.1 to -0.3%.
+The candidates report estimated S1 -0.5 to -3% and S2 anime A -0.1 to -0.3%.
 
 ## The change (scene_cut.cpp)
 
@@ -31,7 +31,7 @@ The candidates report estimated S1 -0.5 to -3% and S2 AIR -0.1 to -0.3%.
 
 ```bash
 CELV2_GOP_LOG=1 celv2enc -i mxam600.y4m -o s1.ivf --qindex 190 --refs 7 --tune animation 2> gop.txt
-BD_SOURCES=s1:mxam600.y4m:1,s2air:s2_air600.y4m:1 python -I tools/c17/bd_run.py old.exe new.exe sources work 600
+BD_SOURCES=s1:mxam600.y4m:1,s2aa:s2_aa600.y4m:1 python -I tools/c17/bd_run.py old.exe new.exe sources work 600
 ```
 
 The spike read the threshold from `X_CUT_STILL` (`NEW_ENV=X_CUT_STILL=0.25`); it is not in the tree.

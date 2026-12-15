@@ -1,7 +1,7 @@
 # C2 part 2: CCSO flags per unit (design)
 
 2026-11-10. From docs/reports/2026-11-10-c2-filter-split.md: the oracle puts per-unit CCSO flags at 0.2-3.0% BD-rate (mean 1.2%,
-most on Dragon Maid). Encoder only, no format change: AV2 already codes a flag per CCSO unit and plane (read_ccso(), avm
+most on anime D). Encoder only, no format change: AV2 already codes a flag per CCSO unit and plane (read_ccso(), avm
 av2/decoder/decodemv.c:161); CelV2 codes 1 on every unit (BlockWriter::ccso(), block_writer.cpp:513) and turns no plane off.
 Same route as part 1 (docs/superpowers/specs/2026-11-10-cdef-per-unit-design.md): log the flag's place while the tiles are
 coded, decide it in CodecState::ccso(), code it at SymbolLog::replay().
@@ -53,7 +53,7 @@ At replay the flags those neighbours carry must be their final ones (see Propaga
      the left unit (2 if its flag is on, else 0; 0 at the frame's left edge, the tile's left edge not modelled), each
      context's odds counted as it goes (KT, from 1/2). (The first version counted 4 contexts from left and above, which
      the decoder never sees at a unit's corner.) All on pays a few bits too; groups x H(p) gave per
-     unit no credit for flags that cluster nor all on its cost. On Angel Beats q160 the estimate is 91% of the coded bits.
+     unit no credit for flags that cluster nor all on its cost. On anime F q160 the estimate is 91% of the coded bits.
    - **Write the result:** each group's flag into its first MB_MODE_INFO (`ccso_blk_y/u/v`), then **propagation**: every
      MB_MODE_INFO in the frame takes the flag of the first MB_MODE_INFO of the unit holding its (mi_row_start, mi_col_start),
      and `cur_frame->ccso_info.sb_filter_control[p]` per unit as span_ccso() leaves it. This is what the decoder's neighbours
@@ -87,12 +87,12 @@ At replay the flags those neighbours carry must be their final ones (see Propaga
 | diagnostic: flags on luma only (chroma as before), with 3 | -0.200 | md +0.060 | -0.169 |
 | 4: 3 with the flag bits on the left unit's flag only, 2 contexts (built) | -0.146 | ab +0.268 | -0.737 |
 
-- Step 1 changes 1 stream of 32 (md q100, by 0.0001 dB): almost no sample sits where an offset clips (Angel Beats'
+- Step 1 changes 1 stream of 32 (md q100, by 0.0001 dB): almost no sample sits where an offset clips (anime F'
   first frame has luma 64..239 at 8 bits, 256..956 coded); the first attempt's "saturated whites" diagnosis was wrong (dropping samples moved ab by changing the decisions, not by
   fixing a mis-prediction). It is kept as the exact statement of what the filter does.
 - Step 2 adds 0.009 Y / -0.087 YUV: under the 0.2% bar, not kept (it would cost a second CCSO search on frames with a unit
   off).
-- Step 4 (review finding: the estimate's contexts) per source, Y / YUV: air -0.523 / -0.929, md +0.056 / -0.109, am -0.001 /
+- Step 4 (review finding: the estimate's contexts) per source, Y / YUV: aa -0.523 / -0.929, md +0.056 / -0.109, am -0.001 /
   -1.621, ck -0.604 / -1.046, ab +0.268 / -0.223, yo -0.280 / -1.152, cr -0.030 / -0.367, pa -0.056 / -0.446; against 3: Y
   -0.012, YUV -0.014 mean (within noise, md's Y +0.075 the largest loss), kept as the decoder's real contexts.
 - The PSNR-Y bar (-0.3% mean) is not met: the chroma flags buy large chroma gains (U/V +0.1..+1.1 dB at q160-190) that

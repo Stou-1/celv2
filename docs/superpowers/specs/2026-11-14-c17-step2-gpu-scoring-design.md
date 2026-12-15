@@ -205,22 +205,22 @@ measurement (646d132): both forms give 0 different results of 13.3 M on both GPU
 | | 5090 invocation | 5090 lane | B50 invocation | B50 lane |
 |---|---|---|---|---|
 | S1 | 8.7 | 6.5 | 43.5 | 62.2 |
-| Dragon Maid | 10.1 | 9.7 | 66.0 | 142.9 |
+| anime D | 10.1 | 9.7 | 66.0 | 142.9 |
 | crowd_run | 15.4 | 14.1 | 96.1 | 213.2 |
 
 B50 scratch: `tcq_inv` 576 B, `tcq_lane` 3,648 B.
 
-- The lane form is faster on the 5090 (S1 by 2.2 ms a frame, 25%; Dragon Maid 4%; crowd_run 8%) and 1.4-2.2 times
+- The lane form is faster on the 5090 (S1 by 2.2 ms a frame, 25%; anime D 4%; crowd_run 8%) and 1.4-2.2 times
   slower on the B50.
 - The user takes the invocation form knowing the 2 ms on the 5090's S1: it is steady across both GPUs, the faster
   one on the B50, and rests on no subgroup behaviour of a driver. This is the user's decision, not a reading of the
-  10% rule this section had before the measurement (the lane form more than 10% faster on the 5090's S1 and Dragon
-  Maid).
+  10% rule this section had before the measurement (the lane form more than 10% faster on the 5090's S1 and anime D
+  ).
 - The lane form is not built into the engine in step 2d: one `rd_tcq` kernel, no switch between forms. It stays in
   c17_tcq.slang with its test, and its rule above (no lane-dependent control flow around the reads) stays with it.
 
 Integer division by `2 dqv` (the CPU's multiply is exact below 2^26, where the flag stops). Step 0b's naive
-Viterbi took 7.3 / 31.4 ms a frame (S1 / Dragon Maid, 5090), the Viterbi alone.
+Viterbi took 7.3 / 31.4 ms a frame (S1 / anime D, 5090), the Viterbi alone.
 
 ### Tables (made on the CPU, uploaded once per engine)
 
@@ -560,7 +560,7 @@ compares `src.y` with the bytes it staged (`Pyramid::stage`); on a difference th
 **The first auto (2e, bd8af33) and why it failed.** Four phases of 12 launches at shares 8, 0, 8, 0 at the encode's
 start, share 8 if both share-8 phases' launches a second beat the share-0 phase after them by 3%. The 5090 gains at
 every forced share (+5 to +47% fps) and that auto picked 0 on its four sources at 24 CPUs; its S1 pick changed
-between runs; its 24 share-8 launches cost the B50 5.2% on 吉村. A phase's rate measured the encode's start and the
+between runs; its 24 share-8 launches cost the B50 5.2% on live A. A phase's rate measured the encode's start and the
 content (the same share 2x apart between phases 0 and 2), and frames of two shares ran side by side on three engines
 (docs/reports/2026-11-15-c17-step2e-speed-auto.md). So the new rule compares no rates between frames.
 
@@ -574,13 +574,13 @@ content (the same share 2x apart between phases 0 and 2), and frames of two shar
    |---|---|---|---|---|
    | 5090, S1 | 9% | 20% | 29% | +13.0% |
    | 5090, S1, 16 CPUs | 7% | 16% | 26% | +45.2% |
-   | 5090, S2 AIR | 7% | 16% | 25% | +27.8% |
-   | 5090, 吉村 | 5% | 6% | 15% | +22.1% |
+   | 5090, S2 anime A | 7% | 16% | 25% | +27.8% |
+   | 5090, live A | 5% | 6% | 15% | +22.1% |
    | 5090, S3 (4K) | 6% | 13% | 16% | +46.8% |
    | 5090, a16k | 6% | not run | 1% | not run (share 8: +18.0%) |
    | B50, S1 | 74% | not run (share 4: 65%) | 73% | not run (share 4: -12.9%, 8: -18.2%) |
-   | B50, S2 AIR | 79% | | | |
-   | B50, 吉村 | 45% | | | |
+   | B50, S2 anime A | 79% | | | |
+   | B50, live A | 45% | | | |
    | B50, S3 | 56% | | | |
 
    On the B50 a frame waits for the GPU most of its time (S1: row 0 after 710 of 955 ms), and its fps follows the
@@ -590,7 +590,7 @@ content (the same share 2x apart between phases 0 and 2), and frames of two shar
    20%.
 2. *Which share, where the GPU has room.* fps against the source's best forced share (2e's first table, 5090):
 
-   | Share | S1 | S2 AIR | 吉村 | S3 | S1, 16 CPUs | worst |
+   | Share | S1 | S2 anime A | live A | S3 | S1, 16 CPUs | worst |
    |---|---|---|---|---|---|---|
    | 5 | best | -7.0% | -2.4% | -8.2% | -6.7% | -8.2% |
    | 6 | -5.2% | -0.3% | best | -2.4% | -4.2% | -5.2% |
@@ -598,7 +598,7 @@ content (the same share 2x apart between phases 0 and 2), and frames of two shar
    | 8 | -2.9% | best | -5.5% | -1.4% | best | -5.5% |
 
    The best share moves with the source and the CPUs, and the differences among 5 to 8 are near the runs' spread
-   (S2 AIR at share 6: 12.035 fps in one set of two rounds, 11.512 in the next). Share 8 holds row 0 for the first
+   (S2 anime A at share 6: 12.035 fps in one set of two rounds, 11.512 in the next). Share 8 holds row 0 for the first
    group's batch (S1: 58 ms against 25), so the coder starts later; a middle share's CPU rows at the top cover that
    wait. Share 7 leaves two CPU rows of 1080p's 17 and has the smallest worst case.
 
@@ -627,8 +627,8 @@ Why this shape:
 - *The fall reads the low quarter of 20, not a median* (2f's check, frame by frame). On the 5090 `w` at share 7 is
   skewed: S1 at 24 CPUs has a median of 0.091 and runs of frames at 0.3-0.56 through the source's middle (the
   median of 5 reached 0.478). On the B50 the whole list is high (its 5% value 0.27-0.31), yet lower at share 7 than
-  at share 0 (吉村: median 0.435, then 0.348), because the frame gets longer. So no limit parts the medians of 5
-  (5090 up to 0.478, B50 吉村 never over 0.356). The low quarter does: a GPU with room has short waits on a quarter
+  at share 0 (live A: median 0.435, then 0.348), because the frame gets longer. So no limit parts the medians of 5
+  (5090 up to 0.478, B50 live A never over 0.356). The low quarter does: a GPU with room has short waits on a quarter
   of its frames at least, a GPU that is the bound on none.
 - *The rise stays quick* (3 samples): at share 0 the two GPUs are far apart frame by frame (below), and a slow rise
   is share-0 frames lost on the 5090.
@@ -652,16 +652,16 @@ forced shares; a list's windows are 3 samples at share 0, 20 at share 7; replaye
 | 5090, S1, share 7 | 276 | no fall | | 0.046 .. 0.155 |
 | 5090, S1, 16 CPUs, share 0 | 276 | rises at 3 | 0.017 .. 0.270 | |
 | 5090, S1, 16 CPUs, share 7 | 276 | no fall | | 0.048 .. 0.090 |
-| 5090, 吉村, share 0 | 51 | rises at 3 | 0.035 .. 0.081 | |
-| 5090, 吉村, share 7 | 51 | no fall | | 0.053 .. 0.071 |
+| 5090, live A, share 0 | 51 | rises at 3 | 0.035 .. 0.081 | |
+| 5090, live A, share 7 | 51 | no fall | | 0.053 .. 0.071 |
 | B50, S1, share 0 | 276 | no rise | 0.324 .. 0.861 | |
 | B50, S1, share 7 | 276 | falls at 20 | | 0.263 .. 0.772 |
 | B50, S1, `--workers 1`, share 0 | 276 | no rise | 0.278 .. 0.505 | |
 | B50, S1, `--workers 1`, share 7 | 276 | falls at 20 | | 0.276 .. 0.388 |
-| B50, 吉村, share 0 | 51 | no rise | 0.333 .. 0.454 | |
-| B50, 吉村, share 7 | 51 | falls at 20 | | 0.284 .. 0.338 |
+| B50, live A, share 0 | 51 | no rise | 0.333 .. 0.454 | |
+| B50, live A, share 7 | 51 | falls at 20 | | 0.284 .. 0.338 |
 
-The first form (down: the median of 5 over 0.40) fell on the 5090's S1 at sample 72 and never on the B50's 吉村,
+The first form (down: the median of 5 over 0.40) fell on the 5090's S1 at sample 72 and never on the B50's live A,
 where share 7 was 18% slower. With this form every list does what it should. The margins are about 1.3: the B50's
 smallest median of 3 is 0.278 and its smallest low quarter 0.263, the 5090's largest low quarter 0.155, against
 0.20. The window (20) and the quarter were chosen on these lists (16, 20 and 32 samples give the same 0.155 on the
@@ -727,11 +727,11 @@ slots, the hook in `block()`, `CELV2_RD_SHARE`, `CELV2_RD_VERIFY`, the CPU-only 
 - Test 0, before any kernel, no GPU needed: `inter_cost()` / `intra_cost()` split and the hook, with a test switch
   that fills each block's slots from the CPU's own residual part. md5 equal to v0.3's on S1 and a key-heavy clip,
   `--device cpu` and Vulkan. It proves the split, `add(slot, lam * side)` and the hook apart from the kernels.
-- Test 1, `CELV2_RD_VERIFY=1`, share 8, 33 frames each, no throw: S1, Dragon Maid, 吉村, Flash with `--screen 1`, a
+- Test 1, `CELV2_RD_VERIFY=1`, share 8, 33 frames each, no throw: S1, anime D, live A, Flash with `--screen 1`, a
   `--key-filter` run, `--rd-intra`, `--rd-zero 0`, a 10-bit source, a 4K clip, qindex 20 and 250.
-- Test 2, md5 equal to v0.3's: shares 0, 2, 4, 6, 8 x `--workers 1`, 2, auto on the 33-frame clips of S1, Dragon
-  Maid and 吉村 (5090); shares 0, 4, 8 x workers 1, auto on S1 (B50); full length at share 8 against v0.3 on S1 and
-  S2 AIR (5090). At shares 4 and 8 on S1 also: `X_SIDE=0` (the constant side bits, bit weight 0.025),
+- Test 2, md5 equal to v0.3's: shares 0, 2, 4, 6, 8 x `--workers 1`, 2, auto on the 33-frame clips of S1, anime D
+  and live A (5090); shares 0, 4, 8 x workers 1, auto on S1 (B50); full length at share 8 against v0.3 on S1 and
+  S2 anime A (5090). At shares 4 and 8 on S1 also: `X_SIDE=0` (the constant side bits, bit weight 0.025),
   `--intra64 0`, and two tile rows at 1080p (the engine's rows are then not launched in raster order,
   vk_engine.cpp:254-260; auto gives one tile row below 2560 rows), each against v0.3 run the same way. `sb_dq` is in
   every run (`--paq` is 0.25 by default).
@@ -774,7 +774,7 @@ slots, the hook in `block()`, `CELV2_RD_SHARE`, `CELV2_RD_VERIFY`, the CPU-only 
   5. `CELV2_TEST_FREE_VRAM_MB` so that W holds 8 rows of 1080p (3 groups), and so that it holds less than one row
      (a row a group).
 - Measured, at most two jobs at once, affinity 0xFFFFFF000000:
-  1. The kernels against the group's size: S1 and Dragon Maid, 33 frames, share 8, `CELV2_RD_GROUP` = 30, 60, 120,
+  1. The kernels against the group's size: S1 and anime D, 33 frames, share 8, `CELV2_RD_GROUP` = 30, 60, 120,
      255, 510: the four kernels' ms a frame (`CELV2_VK_TIMES`), both GPUs.
   2. A group's batch without the stamps' barriers: one stamp pair around a whole RD batch and none inside
      (a second value of `CELV2_VK_TIMES`), the same runs, ms a frame beside 1's sums. It shows what the 5090
@@ -784,7 +784,7 @@ slots, the hook in `block()`, `CELV2_RD_SHARE`, `CELV2_RD_VERIFY`, the CPU-only 
      "ms to row 0" of each. 5090; the B50 at 510 only.
   4. VRAM: `free_vram()` before and after the RD buffers, W and the groups a frame: 1080p at S = 17 and with
      `--rd-intra`, `--workers auto`, both GPUs; the 4K clip.
-  5. If cheap: the items a frame by size from `rd_list`'s counters (mean and largest group) on S1, Dragon Maid, 吉村,
+  5. If cheap: the items a frame by size from `rd_list`'s counters (mean and largest group) on S1, anime D, live A,
      a key frame and `--rd-intra`. Only for "lists under the worst case"; nothing here waits for it.
 - `kRdGroupSbs` becomes the size with the best fps of 3 on S1 at share 8 (24 CPUs); among sizes within 1% of it, the
   one with the least time in 2. The numbers go into the report whichever size wins, with the B50's.
@@ -793,7 +793,7 @@ slots, the hook in `block()`, `CELV2_RD_SHARE`, `CELV2_RD_VERIFY`, the CPU-only 
 
 **2e. Speed and auto.** After 2d-2, with its group size and the share's rows last (not on 97545aa: at 216 ms of
 RD kernels against 47 ms of engine work a frame, the table would show the bands' waits, not the scoring). fps and
-CPU a frame at shares 0-8: S1, S2 AIR, 吉村 and S3 (4K) on the 5090; S1 at 0, 4, 8 on
+CPU a frame at shares 0-8: S1, S2 anime A, live A and S3 (4K) on the 5090; S1 at 0, 4, 8 on
 the B50 (the rest only if 8 is not slower). Alternating runs, 2 rounds, medians; `CELV2_VK_TIMES` (the RD kernels'
 ms a frame) and the GPU's busy share beside. Under the jobs' affinity (0xFFFFFF000000, 24 logical CPUs), and S1 again
 at 16 (0xFFFF00000000) for step 0b's finding. a16k at shares 0 and 8, one round (as the ledger runs it). Then auto
@@ -803,8 +803,8 @@ against the best forced share.
 - The speed rule: no run slower. The numbers go to docs/design/speed-budget.md and a report in docs/reports.
 - Done (bd8af33): auto as "Share and auto" gives it (`CELV2_RD_SHARE=auto`), md5 equal to the forced shares' on S1
   (33 and 600 frames, workers 1 and auto, both GPUs). The default stays share 0: auto picked 0 on every 5090 source at
-  24 CPUs (11-28% under share 8), its S1 pick was unstable, and its trial cost the B50 5.2% on 吉村. Forced shares gain
-  on the 5090 everywhere (share 8 +14 to +48% fps; best 5 on S1, 6 on 吉村, 7 on S3); none on the B50.
+  24 CPUs (11-28% under share 8), its S1 pick was unstable, and its trial cost the B50 5.2% on live A. Forced shares gain
+  on the 5090 everywhere (share 8 +14 to +48% fps; best 5 on S1, 6 on live A, 7 on S3); none on the B50.
   docs/reports/2026-11-15-c17-step2e-speed-auto.md.
 
 **2f. Auto from the wait for the engine's first row.** "Share and auto"'s rule in place of bd8af33's phases.
@@ -813,7 +813,7 @@ against the best forced share.
   and on the B50 it went down to 0.22, so no limit on `w` separates the two GPUs with margin.
 
 - A check first, before anything is built: 7f542e4's build with one print added, a line per frame of `code()`: its
-  `w`, its share, whether it has references. Forced shares 0 and 7; S1 and 吉村 on both GPUs at 24 CPUs, S1 on the
+  `w`, its share, whether it has references. Forced shares 0 and 7; S1 and live A on both GPUs at 24 CPUs, S1 on the
   5090 at 16 CPUs, S1 on the B50 with `--workers 1` (one engine: no queue between engines). Then the rule is run on
   each printed list by a script (a share-0 list: does it rise, at which sample; a share-7 list: does it fall).
   Go on only if every 5090 share-0 list rises within its first 6 samples, no 5090 share-7 list falls, no B50
@@ -821,7 +821,7 @@ against the best forced share.
   report the lists' 5%, 50% and 95% values: the limit or `w` itself is wrong.
   - First run (cc58961): the rule's first form failed "no 5090 share-7 list falls" (S1, 24 CPUs, sample 72). The
     rule was changed ("The rule on 2f's lists"); replayed, its 12 lists meet all four conditions.
-  - Run again with new encodes, since the new form was fitted to those lists: the same six pairs, and S2 AIR and S3
+  - Run again with new encodes, since the new form was fitted to those lists: the same six pairs, and S2 anime A and S3
     (4K) at shares 0 and 7 on both GPUs at 24 CPUs, which had no part in the choice. The report gives each list's
     smallest and largest window value (median of 3 at share 0, 5th of 20 at share 7) beside the rule's result.
 - Built: `RdAuto` with `share()` and `sample(share, w)` in place of `start()` / `finish()` and the tickets;
@@ -836,7 +836,7 @@ against the best forced share.
   `CELV2_RD_AUTO_LIMITS=1,0.2` (it rises at once and falls on its real `w`, again after each hold: rises at
   samples 3, 63 and 163 of its 276 if it falls at each 20th; stderr shows the changes), the same md5.
 - Measured, as 2e's second set (alternating, 2 rounds, medians, 24 CPUs): share 0, share 7, the source's best forced
-  share of 2e, auto; S1, S2 AIR, 吉村, S3 on the 5090; S1 at 16 CPUs; a16k at shares 0, 7, 8 and auto (one round).
+  share of 2e, auto; S1, S2 anime A, live A, S3 on the 5090; S1 at 16 CPUs; a16k at shares 0, 7, 8 and auto (one round).
   The B50: share 0 and auto on the four sources, share 7 on S1. With each auto run its stderr lines (the changes).
   When the PC is free of the user's work: S1 on the 5090 at 48 threads, shares 0, 7 and auto (open question 2).
 - Auto becomes the default (`CELV2_RD_SHARE` unset) if all three hold; else unset stays share 0 and the report says
@@ -844,7 +844,7 @@ against the best forced share.
   1. no run more than 1% slower than share 0, on either GPU;
   2. on the 5090 every run within 5% of the source's best forced share measured beside it (2e's rule, 1% of the best
      of shares 0 and 8, cannot be met by one pick: the best share differs by source, and 7 is 1.1% and 2.2% under 8
-     on S2 AIR and at 16 CPUs);
+     on S2 anime A and at 16 CPUs);
   3. the same changes in both rounds: on the 5090 one rise and no fall, on the B50 none.
 - The speed rule as in 2e; the numbers go to docs/design/speed-budget.md and a report in docs/reports.
 - Expected (estimates): on the 5090 auto is share 7 less its first frames, +13% (S1) to +47% (S3) over share 0 and
@@ -864,13 +864,13 @@ against the best forced share.
 ## Expected (estimates, not measured)
 
 Measured since (2b, section 1): transform + dropped energy + Viterbi in the invocation form, 8.7 / 10.1 / 15.4 ms a
-frame on the 5090 (S1 / Dragon Maid / crowd_run), 43.5 / 66.0 / 96.1 on the B50. The rest below is still estimated.
+frame on the 5090 (S1 / anime D / crowd_run), 43.5 / 66.0 / 96.1 on the B50. The rest below is still estimated.
 
 Measured in 2d, bands of 8 superblocks, all four kernels, stamped: 216 ms a frame on the 5090's S1, 649 on the B50
 (section 4, "Groups, batches and rows"). Expected with one group a 1080p frame: 2b's 8.7 ms, the predictions and
 the lists, 12-15 ms on the 5090; 2d-2 measures it.
 
-- RD kernels on the 5090: 8-12 ms a frame on S1, 15-25 ms on Dragon Maid (the transform 2.2-2.5 measured; the
+- RD kernels on the 5090: 8-12 ms a frame on S1, 15-25 ms on anime D (the transform 2.2-2.5 measured; the
   Viterbi 5-12; predictions 3-5, most samples one read; list and sums 1). On the B50 about ten times that, so auto
   should pick 0.
 - fps: about 0 at 48 threads on this machine (step 0b: fps does not follow the pass's CPU there); the gain is on
@@ -884,10 +884,10 @@ the lists, 12-15 ms on the 5090; 2d-2 measures it.
    5090: not measured (2e ran 24 and 16 CPUs, the 5090 gains at both); 2f runs it when the PC is free.
 3. Middle shares: with the share's rows last, CPU rows no longer wait behind RD batches (section 4, "Groups,
    batches and rows"), so no hand-out by publication order. **Closed** (2e): a middle share beats 0 and 8 on S1,
-   吉村 and S3 at 24 CPUs; auto's pick is 7 ("Share and auto").
+   live A and S3 at 24 CPUs; auto's pick is 7 ("Share and auto").
 4. Auto: 2e's phases failed (unstable on S1, wrong on the 5090's other sources) and the default is share 0. The
    new rule's first form failed 2f's check frame by frame (cc58961); its second form passes on those lists, to
-   which it was fitted, with margins of 1.3. Whether it holds on new encodes and on S2 AIR and S3 is 2f's second
+   which it was fitted, with margins of 1.3. Whether it holds on new encodes and on S2 anime A and S3 is 2f's second
    check.
 5. Whether Slang can declare `RoundingModeRTE`, and its fp64 forms (`asdouble`, int64 conversions) on both drivers.
 6. 16K: whether the GPU scoring pays there. The RD kernels grow with the pixels (64 times 1080p's: 0.5-1.6 s a

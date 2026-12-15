@@ -10,7 +10,7 @@ trial report and is not run here.
 - G-b's `X_RDREAL` is not in the tree: patches/2026-12-c11.patch (made on 648b2a7) ported onto 6d6552b in a scratch
   worktree (`c11.exe`). Four files conflicted with the side prices (a9d5670); resolved by keeping HEAD's side prices
   and passing the frame's CDFs beside them, the pass's own `c.bits +=` side constants left out as HEAD has them,
-  `X_RDW` read by HEAD's `rd_bit_weight()`. Without `X_RDREAL` it gives HEAD's bytes (g_air, 9 frames, q130: the same
+  `X_RDW` read by HEAD's `rd_bit_weight()`. Without `X_RDREAL` it gives HEAD's bytes (g_aa, 9 frames, q130: the same
   md5). The ported diff is in the outputs folder, not in the tree.
 - BD: `tools/c17/bd_run.py` against `head.exe`, 33 frames, the 8 sources, q100 / 130 / 160 / 190, `--refs 7
   --workers auto`, anime with `--tune animation`; global PSNR-YUV 6:1:1 (pass / fail) with PSNR-Y beside it. The same
@@ -28,12 +28,12 @@ BD-rate (%), YUV 6:1:1 / Y:
 
 | Source | W1 | W6 | W1 + W6 |
 |---|---|---|---|
-| AIR | +0.40 / +0.28 | -0.33 / -0.31 | +0.49 / +0.37 |
-| Dragon Maid | +1.12 / +1.05 | +0.51 / +0.41 | +1.24 / +1.20 |
-| AM | +0.35 / +0.14 | -0.44 / -0.56 | -0.16 / -0.36 |
-| chika | +0.05 / -0.20 | +0.11 / +0.09 | +0.25 / +0.05 |
-| Angel Beats | +0.43 / +0.21 | -0.03 / +0.00 | -0.30 / -0.49 |
-| 吉村 | +0.54 / +0.35 | +0.39 / +0.37 | +0.69 / +0.50 |
+| anime A | +0.40 / +0.28 | -0.33 / -0.31 | +0.49 / +0.37 |
+| anime D | +1.12 / +1.05 | +0.51 / +0.41 | +1.24 / +1.20 |
+| anime B | +0.35 / +0.14 | -0.44 / -0.56 | -0.16 / -0.36 |
+| anime E | +0.05 / -0.20 | +0.11 / +0.09 | +0.25 / +0.05 |
+| anime F | +0.43 / +0.21 | -0.03 / +0.00 | -0.30 / -0.49 |
+| live A | +0.54 / +0.35 | +0.39 / +0.37 | +0.69 / +0.50 |
 | crowd_run | +0.54 / +0.47 | +0.21 / +0.20 | +0.65 / +0.50 |
 | park_joy | +0.33 / +0.25 | +0.20 / +0.18 | +0.60 / +0.51 |
 | **Mean** | **+0.47 / +0.32** | **+0.08 / +0.05** | **+0.43 / +0.29** |
@@ -60,12 +60,12 @@ BD-rate (%), YUV 6:1:1 / Y, against HEAD (side prices on, weight 0.03):
 
 | Source | `X_RDREAL`, `X_RDW=0.035` | `X_RDREAL`, 0.03 | Check: both side prices off, real 0.035 against rough 0.025 |
 |---|---|---|---|
-| AIR | +0.80 / +0.83 | +0.81 / +0.62 | -1.11 / -0.67 |
-| Dragon Maid | -0.00 / +0.24 | +0.10 / +0.01 | -0.60 / -0.16 |
-| AM | -1.37 / -1.20 | -1.34 / -1.42 | -3.27 / -2.69 |
-| chika | +0.44 / +0.60 | +0.40 / +0.30 | -0.20 / +0.23 |
-| Angel Beats | +0.91 / +0.95 | +0.44 / +0.49 | +0.16 / +0.49 |
-| 吉村 | -1.09 / -0.57 | -0.89 / -0.72 | -2.57 / -1.12 |
+| anime A | +0.80 / +0.83 | +0.81 / +0.62 | -1.11 / -0.67 |
+| anime D | -0.00 / +0.24 | +0.10 / +0.01 | -0.60 / -0.16 |
+| anime B | -1.37 / -1.20 | -1.34 / -1.42 | -3.27 / -2.69 |
+| anime E | +0.44 / +0.60 | +0.40 / +0.30 | -0.20 / +0.23 |
+| anime F | +0.91 / +0.95 | +0.44 / +0.49 | +0.16 / +0.49 |
+| live A | -1.09 / -0.57 | -0.89 / -0.72 | -2.57 / -1.12 |
 | crowd_run | +0.14 / +0.51 | +0.41 / +0.50 | -0.74 / -0.18 |
 | park_joy | +0.32 / +0.66 | +0.21 / +0.45 | -0.27 / +0.23 |
 | **Mean** | **+0.02 / +0.25** | **+0.02 / +0.03** | **-1.07 / -0.49** |
@@ -84,8 +84,8 @@ exact price in the GPU's TCQ) stop. The check column says why, and that the port
 off (`X_SIDE=0` on both builds) the same `c11.exe` gives C11's own result again (-1.07 / -0.49% against -1.16 /
 -0.56%). So C11's gain and the side prices' (YUV -1.04% at 120 frames, a9d5670) are the same gain, taken once: with
 the side information priced from the CDFs, pricing the residual as coded no longer re-ranks blocks on average. Two
-sources still gain on both metrics (AM -1.3%, 吉村 -0.9 to -1.1% YUV) and five lose; that is a per-source split,
-not a ceiling for a table. The CPU cost on S1 is far above C11's +38% (that was g_air with `--workers 1`): the pass
+sources still gain on both metrics (anime B -1.3%, live A -0.9 to -1.1% YUV) and five lose; that is a per-source split,
+not a ceiling for a table. The CPU cost on S1 is far above C11's +38% (that was g_aa with `--workers 1`): the pass
 goes from 1.1 to 5.6 s a frame.
 
 ## Against tried-not-kept
@@ -98,7 +98,7 @@ goes from 1.1 to 5.6 s a frame.
   W2 belongs to row 6's gate (B's ceiling run with `CELV2_WIDE=2`).
 - C11 (the residual priced as coded): its revisit condition (C17's GPU scoring, or a cheap real-cost path) no longer
   applies as written: on HEAD there is nothing to gain at any cost. A new revisit condition: the side prices change
-  (the gain was shared with them), or a source class like AM / 吉村 gets its own setting.
+  (the gain was shared with them), or a source class like anime B / live A gets its own setting.
 
 ## What follows (the spec's order)
 

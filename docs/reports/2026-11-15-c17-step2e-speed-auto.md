@@ -36,8 +36,8 @@ Both equal the 2d-2 references. At 33 frames auto never decides (21 launches at 
 
 ## Measured
 
-`--workers auto --refs 7 --qindex 130`, `--tune animation` (S1 mxam600, S2 AIR s2_air600, S3 g_am30_4k, a16k) or
-`film` (吉村 g_yo), `CELV2_PROFILE=1`, the configurations alternating, 2 rounds, medians (of two: the mean), affinity
+`--workers auto --refs 7 --qindex 130`, `--tune animation` (S1 mxam600, S2 anime A s2_aa600, S3 g_am30_4k, a16k) or
+`film` (live A g_yo), `CELV2_PROFILE=1`, the configurations alternating, 2 rounds, medians (of two: the mean), affinity
 0xFFFFFF000000 (24 CPUs) unless named, one job at a time. Build bd8af33. RD batch: a separate run with
 `CELV2_VK_TIMES=2` (one stamp pair around each group's batch), ms a frame, and its share of the GPU's time
 (ms a frame x fps; the engine's own kernels are not stamped in this mode).
@@ -58,7 +58,7 @@ S1:
 | 7 | 11.351 | +13.0% | 831 | -53.3% | 39.7 | 7.8 | 9.0% |
 | 8 | 11.462 | +14.1% | 727 | -59.2% | 58.4 | 9.2 | 10.6% |
 
-S2 AIR:
+S2 anime A:
 
 | Share | fps | vs 0 | CPU ms a frame | vs 0 | row 0 ms | RD batch ms | RD share of GPU |
 |---|---|---|---|---|---|---|---|
@@ -74,7 +74,7 @@ S2 AIR:
 
 (Share 5's two rounds were 10.544 and 11.890.)
 
-吉村 (120 frames):
+live A (120 frames):
 
 | Share | fps | vs 0 | CPU ms a frame | vs 0 | row 0 ms | RD batch ms | RD share of GPU |
 |---|---|---|---|---|---|---|---|
@@ -137,31 +137,31 @@ alternating, 2 rounds, medians. Auto's pick is the same in both rounds of each r
 | Source | GPU, CPUs | share 0 | share 8 | best forced | auto | auto's picks | auto vs 0 | auto vs best |
 |---|---|---|---|---|---|---|---|---|
 | S1 | 5090, 24 | 10.066 | 11.282 | 5: 11.889 | 10.040 | 0, 0 | -0.3% | -15.6% |
-| S2 AIR | 5090, 24 | 9.486 | 12.017 | 8 | 9.435 | 0, 0 | -0.5% | -21.5% |
-| 吉村 | 5090, 24 | 5.206 | 6.098 | 6: 6.388 | 5.377 | 0, 0 | +3.3% | -15.8% |
+| S2 anime A | 5090, 24 | 9.486 | 12.017 | 8 | 9.435 | 0, 0 | -0.5% | -21.5% |
+| live A | 5090, 24 | 5.206 | 6.098 | 6: 6.388 | 5.377 | 0, 0 | +3.3% | -15.8% |
 | S3 | 5090, 24 | 2.034 | 2.944 | 7: 2.979 | 2.131 | 0, 0 | +4.8% | -28.5% |
 | S1 | 5090, 16 | 7.749 | 11.396 | 8 | 11.108 | 8, 8 | +43.3% | -2.5% |
 | a16k | 5090, 24 (1 round) | 0.133 | 0.157 | 8 | 0.155 | none (9 launches) | +16.5% | -1.3% |
 | S1 | B50, 24 | 2.250 | (1.837) | 0 | 2.237 | 0, 0 | -0.6% | -0.6% |
-| S2 AIR | B50, 24 | 2.373 | not run | (0) | 2.358 | 0, 0 | -0.6% | -0.6% |
-| 吉村 | B50, 24 | 1.843 | not run | (0) | 1.747 | 0, 0 | -5.2% | -5.2% |
+| S2 anime A | B50, 24 | 2.373 | not run | (0) | 2.358 | 0, 0 | -0.6% | -0.6% |
+| live A | B50, 24 | 1.843 | not run | (0) | 1.747 | 0, 0 | -5.2% | -5.2% |
 | S3 | B50, 24 | 0.498 | not run | (0) | 0.484 | 0, 0 | -2.9% | -2.9% |
 
 Auto's phases, launches a second (share 8, 0, 8, 0), e.g. S1 on the 5090 at 24 CPUs: 7.44, 6.59, 15.03, 14.66 (and
-7.18, 6.30, 14.47, 14.31); the md5 run of the same settings: 7.65, 6.47, 16.42, 13.17, which picked 8. S2 AIR:
-7.05, 8.91, 16.43, 11.09. 吉村: 4.25, 6.88, 4.54, 7.78. S1 at 16 CPUs: 7.75, 5.19, 11.54, 10.01.
+7.18, 6.30, 14.47, 14.31); the md5 run of the same settings: 7.65, 6.47, 16.42, 13.17, which picked 8. S2 anime A:
+7.05, 8.91, 16.43, 11.09. live A: 4.25, 6.88, 4.54, 7.78. S1 at 16 CPUs: 7.75, 5.19, 11.54, 10.01.
 
 - **Auto picks wrongly on the 5090 at 24 CPUs.** Every forced share from 1 to 8 beats share 0 there (+5 to +47%), and
   auto picks 0 on all four sources. Its phases do not measure the share: the same share's rate differs by 2x between
   phases 0 and 2 (the encode's start: the workers' first chunks, the key frames, the read-ahead filling), and the
-  rate of one phase against the next moves with the content (S2 AIR's share-0 phase 1 is faster than its share-8
-  phase 0; 吉村's share-0 phases beat both share-8 phases by 50-70%). With three engines and several frames in
+  rate of one phase against the next moves with the content (S2 anime A's share-0 phase 1 is faster than its share-8
+  phase 0; live A's share-0 phases beat both share-8 phases by 50-70%). With three engines and several frames in
   flight, a phase's frames also run beside the previous phase's, so a share-8 phase's spare CPU speeds the share-0
   frames next to it.
 - **Its pick is unstable on S1** (5090, 24 CPUs): 8 in the md5 run, 0 in both rounds here.
 - At 16 CPUs the gain (+48%) is large enough to show through, and auto picks 8 (-2.5% against forced 8: the 24 trial
   launches at share 0).
-- On the B50 auto picks 0, as it should, but its 24 share-8 trial launches cost 5.2% on 吉村 and 2.9% on S3 (120
+- On the B50 auto picks 0, as it should, but its 24 share-8 trial launches cost 5.2% on live A and 2.9% on S3 (120
   frames each, so the trial is 40% of the encode), 0.6% on the 600-frame sources.
 - a16k's 9 frames end before the trial does: every launch is in phase 0, share 8.
 
@@ -183,19 +183,19 @@ The spec's rule: auto becomes the default only if it is never more than 1% slowe
 and not if its pick is more than 1% slower than the best of shares 0 and 8 on any source, or unstable. It fails all
 three:
 
-- more than 1% slower than share 0: the B50's 吉村 (-5.2%) and S3 (-2.9%);
-- more than 1% slower than the best of shares 0 and 8: the 5090's S1 (-11.0% against share 8), S2 AIR (-21.5%), 吉村
+- more than 1% slower than share 0: the B50's live A (-5.2%) and S3 (-2.9%);
+- more than 1% slower than the best of shares 0 and 8: the 5090's S1 (-11.0% against share 8), S2 anime A (-21.5%), live A
   (-11.8%), S3 (-27.6%) and S1 at 16 CPUs (-2.5%);
 - unstable: S1 on the 5090 at 24 CPUs picked 8 once and 0 twice.
 
 So share 0 stays the default and the GPU scoring an opt-in (`CELV2_RD_SHARE`). **Where a forced share gains:** on the
-5090 at every share 1-8 and every source: share 8 +14% (S1), +29% (S2 AIR), +16% (吉村), +45% (S3), +48% (S1, 16 CPUs),
-+18% (a16k); the best share +18% (S1, share 5), +29% (S2 AIR, 8), +23% (吉村, 6), +47% (S3, 7). CPU a frame falls with
+5090 at every share 1-8 and every source: share 8 +14% (S1), +29% (S2 anime A), +16% (live A), +45% (S3), +48% (S1, 16 CPUs),
++18% (a16k); the best share +18% (S1, share 5), +29% (S2 anime A, 8), +23% (live A, 6), +47% (S3, 7). CPU a frame falls with
 the share, to -53 to -64% at share 8. Nowhere on the B50.
 
 **Middle shares** (spec open question 3): at 24 CPUs a middle share beats both 0 and 8 on S1 (share 5 +17.6% against
-8's +14.1%; the auto runs: +18.1% against +12.1%), 吉村 (6: +22.7% against +16.0%; +22.7% against +17.1%) and,
-within 2%, S3 (7: +46.8% against +44.8%). S2 AIR and S1 at 16 CPUs are best at 8. Share 8's row 0 comes 17-35 ms
+8's +14.1%; the auto runs: +18.1% against +12.1%), live A (6: +22.7% against +16.0%; +22.7% against +17.1%) and,
+within 2%, S3 (7: +46.8% against +44.8%). S2 anime A and S1 at 16 CPUs are best at 8. Share 8's row 0 comes 17-35 ms
 later than share 0's (its GPU rows are a whole group, held until the RD batch); a middle share's CPU rows cover that,
 as 2d-2 found at share 4. Not added to auto: that is a design change for the main session.
 

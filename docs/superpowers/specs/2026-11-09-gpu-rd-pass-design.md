@@ -3,7 +3,7 @@
 **Step 2 resumed (the user, 2026-11-14), with the transform in float.** The blocker above (an integer DCT near
 enough to fwd_dct()) goes: the GPU runs fwd_dct()'s own float Lee DCT, the same operations on the same values per
 lane, every one `precise` (SPIR-V NoContraction, so no FMA; tools/c17/gen_lee.py writes it as straight-line Slang,
-2325 operations, every one marked). Spike `c17_lee` on the S1, Dragon Maid and crowd_run dumps (1.66 M transforms,
+2325 operations, every one marked). Spike `c17_lee` on the S1, anime D and crowd_run dumps (1.66 M transforms,
 280 M coefficients): **0 coefficients differ** from fwd_dct_avx2() and fwd_dct_avx512(), on the RTX 5090 and the Arc
 Pro B50. Every call, no memo: 2.2 / 2.5 ms a frame on the 5090 (S1 / DM), 15.6 / 19.3 ms on the B50, against step
 0b's 16 / 42 ms for the integer transform and TCQ together. So step 2 changes no byte: the RD pass keeps fwd_dct()
@@ -34,7 +34,7 @@ CPU). Step 1 should use AVM's own int32 butterflies and shifts, not the 16-bit s
 fourteen other problems; they are listed under "Review" at the end and must be folded in before step 1. The
 review's main point: the gain is not established. Before the byte-changing step 1, a cheap prototype (step 0b)
 decides:
-- a throwaway GPU kernel scoring dumped S1 and Dragon Maid transforms, timed on the RTX 5090;
+- a throwaway GPU kernel scoring dumped S1 and anime D transforms, timed on the RTX 5090;
 - an integer DCT (madd16) against today's `fwd_dct()` on dumped residuals.
 
 The gates are the projected RD kernel time a frame, the projected GPU busy share with three workers under 60%, and
@@ -85,7 +85,7 @@ Measured on S1 (`CELV2_RD_TIMES`, 2026-11-09, after e1782ee), ms a frame:
 | `tx_cost()`, inside both: memo lookup 84, uncached 1004 | 1205 |
 | ... uncached: `fwd_dct()` (float Lee) 369, `quantize()` (double TCQ; 50 M of S1's 193 M calls reach the Viterbi) 461, sums 125, the 64-point loss 18 | |
 
-- The RD pass with its transforms and quantization is 67-71% of the CPU a frame on S1, S2 AIR and 吉村 (step 0's
+- The RD pass with its transforms and quantization is 67-71% of the CPU a frame on S1, S2 anime A and live A (step 0's
   caller split, docs/reports/2026-11-08-speed-step0.md, and after step 3). C17's gate (40%) passes.
 - Which trials run depends on no cost. `square()` scores every block once and `block()` every candidate
   (src/core/rd_pass.cpp:478-606, 610-680); the candidates come from the engine. `residual_cost()`'s early stop
@@ -299,7 +299,7 @@ Then:
 
 ## Order of work
 
-**Step 0, the ceiling, no code.** S1 and S2 AIR on the RTX 5090, ledger's settings, 2 rounds alternating:
+**Step 0, the ceiling, no code.** S1 and S2 anime A on the RTX 5090, ledger's settings, 2 rounds alternating:
 - the default against `--rd-pass 0`: fps and CPU a frame;
 - the default run's GPU busy share and `CELV2_VK_TIMES`.
 
@@ -309,7 +309,7 @@ user with the numbers. C23 (the engine's kernels) would make room first.
 
 **Step 1, the CPU rewrite:** rd_common.h, the AVX2 forms, the pass in J units. Kept if:
 - BD-rate: mean +0.10% or better, no source above +0.30%;
-- CPU a frame within +1% of today's on S1, S2 AIR, 吉村, S3 and S4;
+- CPU a frame within +1% of today's on S1, S2 anime A, live A, S3 and S4;
 - the same md5 at every `CELV2_SIMD` level, `--workers 1`, `2` and `auto`, and with `--device cpu` against Vulkan.
 
 If it falls short:
@@ -321,9 +321,9 @@ If it falls short:
 `rd_pass_sb()`, `CELV2_RD_SHARE`. No auto yet. Kept when every test below holds on both GPUs. The RD kernel's
 time a frame (`CELV2_VK_TIMES`, S1, both GPUs) goes into the report.
 
-**Step 3, placement.** Forced shares 0, 2, 4, 6, 8 on both GPUs: S1, S2 AIR, 吉村, S3, S4 and a16k, with
+**Step 3, placement.** Forced shares 0, 2, 4, 6, 8 on both GPUs: S1, S2 anime A, live A, S3, S4 and a16k, with
 `CELV2_VK_TIMES` beside.
-- Kept if auto gives S1 and S2 AIR at least +5% fps on the RTX 5090, and no run is more than 1% slower than share 0
+- Kept if auto gives S1 and S2 anime A at least +5% fps on the RTX 5090, and no run is more than 1% slower than share 0
   on either GPU.
 - If a middle share beats both 0 and 8 by over 3% on some run: step 4.
 - If neither GPU gains 5%, the GPU code goes, with a row in tried-not-kept (revisit when C23 frees the engine's
@@ -335,10 +335,10 @@ time a frame (`CELV2_VK_TIMES`, S1, both GPUs) goes into the report.
 
 - **Speed, every step:** the ledger's settings (`--workers auto --refs 7 --qindex 130`), old and new alternating,
   3 rounds, medians (S3, S4, a16k: 1); CPU a frame and fps. The results go into docs/design/speed-budget.md.
-- **BD-rate, step 1:** global-MSE PSNR-Y on AIR, Dragon Maid, AM demo, chika, Angel Beats, 吉村, crowd_run and
+- **BD-rate, step 1:** global-MSE PSNR-Y on anime A, anime D, anime B demo, anime E, anime F, live A, crowd_run and
   park_joy, 120 frames, `--refs 7`, q100-190; XPSNR beside it.
 - **Same bytes, steps 2-4:**
-  - md5 equal at every share on S1-S4 and 吉村, `--workers 1`, `2` and `auto`;
+  - md5 equal at every share on S1-S4 and live A, `--workers 1`, `2` and `auto`;
   - 8- and 10-bit input;
   - both GPUs;
   - `--device cpu` equal to share 0.
@@ -360,7 +360,7 @@ time a frame (`CELV2_VK_TIMES`, S1, both GPUs) goes into the report.
     in int32;
   - the coefficients are within ±2 of `fwd_dct()`'s on dumped residuals (the gain);
   - the AVX2 form equals the reference on dumped residuals at every `CELV2_SIMD` level.
-- **Quantizers:** the carried sums equal backtracking and summing on dumped blocks from S1, AM and 吉村 (a million
+- **Quantizers:** the carried sums equal backtracking and summing on dumped blocks from S1, anime B and live A (a million
   at least):
   - TCQ with and without `--rd-zero`, and the plain path;
   - every size, 8 and 10 bits;
@@ -407,7 +407,7 @@ Would change bytes:
 
 Other problems:
 - Step 1's 'about today's speed' is unsupported (my estimate, not measured). Second-pass inputs reach +-32736, so the first butterfly level (+-65472) overflows int16. With _mm256_madd_epi16 the second pass therefore has to be a full matrix product: a 32-point row set costs about 512 madd plus about 480 add per 8 rows, against the float Lee's about 289 ops (transform.cpp:38-83), roughly 3.4x. The first pass, which can keep int16 butterflies, is about 1.4x. Overall the transform likely costs 2-2.5x today's 368 ms a frame on S1 (speed-budget.md:64), about +15-25% CPU a frame before the quantizer's division savings (two vdivpd loops, quant.cpp:91-97 and rd_pass.cpp:246-251). The +1% gate likely fails. The text calls the transform 'both passes 16-bit multiply-adds' and 'the even-odd butterflies' at once; for the second pass these contradict each other.
-- The RD-kernel estimate does not follow from its own formula: 1567 ms / (40-80) x 1.3 = 25-51 ms, not 20-40. The memo factor of 1.3 is optimistic. Step 0 measured 38.4% of S1's and 72.6% of Dragon Maid's transformed samples as repeats (speed-step0.md), which means 1.62x and 3.65x more transform work without the memo, less only the share of zero residuals, which was never counted.
+- The RD-kernel estimate does not follow from its own formula: 1567 ms / (40-80) x 1.3 = 25-51 ms, not 20-40. The memo factor of 1.3 is optimistic. Step 0 measured 38.4% of S1's and 72.6% of anime D's transformed samples as repeats (speed-step0.md), which means 1.62x and 3.65x more transform work without the memo, less only the share of zero residuals, which was never counted.
 - fps responds weakly to CPU savings at --workers auto. The memo cut 13.8% of CPU for +2.1% fps; fwd_dct cut 6.5% for +2.6%; S1 ran 28.8 of 48 threads busy (speed-budget.md 'Saved'). --rd-pass 0 is not a clean ceiling either: it also changes the decisions and therefore the coder's work.
 - Step 0's GPU gate checks today's busy share (<60%). The RD kernel would add an estimated 25-51 ms a frame on top of 21-61 ms of engine kernels, on one queue shared by three workers. On those estimates the queue reaches roughly 70-100% busy at +20% fps. The gate should use the projected busy share, not today's.
 - Putting the RD dispatch into the row's batch, under the same row_done, makes CPU-scored rows and the other two workers' engine rows wait behind it. Every dispatch and copy ends in an ALL_COMMANDS barrier (vk_context.cpp:532-550, 639-647). This works against stage B's rule that 'the GPU work overlaps the CPU's, so nothing waits on it' (2026-11-04-speed-budget-design.md, Rules).
@@ -422,7 +422,7 @@ Other problems:
 - Checked and correct: sum|m| <= 64N with maximum entry 90; the int16 first pass (+-32736 at 10 bits) and the second pass under 2^27; DC step equal to AC step (quant_common.c:131-160, get_q); the phase planes against predict() at positions outside the plane (common.slang:20-36 against rd_pass.cpp:283-307); the early stop (rd_pass.cpp:342); the dedup; and the kPairRatio double equivalence. The cited line numbers check out.
 
 Fixes asked for:
-- Add a step 0b before step 1. Prototype the integer transform plus TCQ as a throwaway GPU kernel on dumped S1 and Dragon Maid transforms and time it on the 5090. Separately, microbenchmark a madd16 integer DCT against fwd_dct() on dumped residuals. Gate step 1 on the projected RD-kernel time a frame, the projected GPU busy share with three workers under 60%, and the CPU integer path being no slower once the quantizer's savings are counted. Step 1 is the expensive, byte-changing step, and it is only worth doing if the GPU gain exists.
+- Add a step 0b before step 1. Prototype the integer transform plus TCQ as a throwaway GPU kernel on dumped S1 and anime D transforms and time it on the 5090. Separately, microbenchmark a madd16 integer DCT against fwd_dct() on dumped residuals. Gate step 1 on the projected RD-kernel time a frame, the projected GPU busy share with three workers under 60%, and the CPU integer path being no slower once the quantizer's savings are counted. Step 1 is the expensive, byte-changing step, and it is only worth doing if the GPU gain exists.
 - Specify the second pass as a full-matrix madd16 product (or int32 butterflies) and budget its cost. Name a CPU-side offset before step 1 rather than after it fails.
 - Remove the 64-point bias. Either weight each kept coefficient's square by an integer per-frequency table (Q15 of 64^2 N / ||row||^2 for u and v), or compute the dropped outputs' energy directly. Drop the word 'exact'. Replace test (a)'s +-2 with an exact match against a plain integer matrix product, and report the drift from fwd_dct() as a statistic.
 - Define the Viterbi sentinel: kInfV = 2^61, missing candidates cost kInfV, and every state's cost is clamped with min(cost, kInfV) after every position, the same on CPU and GPU. Equal sentinels then tie the way inf did (LE true).
@@ -435,8 +435,8 @@ Fixes asked for:
 - Table lam x bits only for small levels (for example l < 64) in groupshared memory per superblock qindex, with a 64-bit fallback above that. Say so in the spec.
 - Give the slots their own timeline value, or record the RD dispatches after the engine's rows, so CPU-scored rows and the other workers are not delayed.
 - Fix the --screen test line, and add share-invariance md5 on a screen source (Flash, --screen 1).
-- Correct the estimates: 25-51 ms on the 5090 by the spec's own formula; memo factor 1.6x on S1 and 3.7x on Dragon Maid by samples, less zeros. Cite 61/674 ms or name where 57/615 come from. Correct the zero-residual citation.
+- Correct the estimates: 25-51 ms on the 5090 by the spec's own formula; memo factor 1.6x on S1 and 3.7x on anime D by samples, less zeros. Cite 61/674 ms or name where 57/615 come from. Correct the zero-residual citation.
 - Assert in launch() that the prepared source's key and dimensions match the src that code() passes to collect(), and include a --key-filter run in the share md5 tests.
 - Run the full share x workers x depth md5 matrix on 33-frame clips, and full length only for share 0 against 8 on each GPU.
 
-The reviewer's gain assessment (estimates): Measured inputs, from the docs and the brief: the RD pass inclusive is 66.8/71.2/70.9% of CPU a frame (S1/AIR/吉村, after C20 and C18c). The 5090's engine kernels take 61 ms a frame timed at refs 7, 21 ms untimed in engine_bench; the B50's take 674 ms. CPU savings have turned into little fps on S1: -13.8% CPU gave +2.1% fps, -6.5% gave +2.6%, and only 28.8 of 48 threads were busy.  My estimates, not measured: - Step 1 is likely not neutral. Because the second pass needs a full-matrix madd16 product, the integer DCT should cost about 2-2.5x the float Lee, roughly +15-25% CPU a frame on S1 before the quantizer saves maybe 3-7%. So step 1 probably fails its +1% gate unless an offset is found. The B50 and --device cpu would carry that slowdown with nothing to offset it. - The RD kernel is 25-51 ms a frame on the 5090 by the spec's own formula, and more on Dragon Maid-like flat content without the memo (up to about 3.7x the transform work). - With three workers on one queue, the 5090 likely becomes the limit near +10-20% fps. The +10 to +35% range is plausible only at its low end, and only if step 0's --rd-pass 0 ceiling shows the CPU is the limit; that ceiling also mixes in the changed decisions' coder work. - B50 and --workers 1: 0. 16K: a gain is possible but smaller than stated, since the RD kernel scales with pixels (about 64x 1080p, so 1.6-3.2 s a frame against 0.97 s of engine time), and it needs 2.1 GB of host-visible memory per engine.  Overall the design can be made byte-exact with the fixes above. Its gains are not established, and a cheap GPU and CPU prototype (step 0b) should decide before the byte-changing step 1.
+The reviewer's gain assessment (estimates): Measured inputs, from the docs and the brief: the RD pass inclusive is 66.8/71.2/70.9% of CPU a frame (S1/anime A/live A, after C20 and C18c). The 5090's engine kernels take 61 ms a frame timed at refs 7, 21 ms untimed in engine_bench; the B50's take 674 ms. CPU savings have turned into little fps on S1: -13.8% CPU gave +2.1% fps, -6.5% gave +2.6%, and only 28.8 of 48 threads were busy.  My estimates, not measured: - Step 1 is likely not neutral. Because the second pass needs a full-matrix madd16 product, the integer DCT should cost about 2-2.5x the float Lee, roughly +15-25% CPU a frame on S1 before the quantizer saves maybe 3-7%. So step 1 probably fails its +1% gate unless an offset is found. The B50 and --device cpu would carry that slowdown with nothing to offset it. - The RD kernel is 25-51 ms a frame on the 5090 by the spec's own formula, and more on anime D-like flat content without the memo (up to about 3.7x the transform work). - With three workers on one queue, the 5090 likely becomes the limit near +10-20% fps. The +10 to +35% range is plausible only at its low end, and only if step 0's --rd-pass 0 ceiling shows the CPU is the limit; that ceiling also mixes in the changed decisions' coder work. - B50 and --workers 1: 0. 16K: a gain is possible but smaller than stated, since the RD kernel scales with pixels (about 64x 1080p, so 1.6-3.2 s a frame against 0.97 s of engine time), and it needs 2.1 GB of host-visible memory per engine.  Overall the design can be made byte-exact with the fixes above. Its gains are not established, and a cheap GPU and CPU prototype (step 0b) should decide before the byte-changing step 1.

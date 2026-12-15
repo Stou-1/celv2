@@ -40,8 +40,8 @@ to be measured. Stage 1 below must give byte-identical streams.
    pass 1 the sink logs and updates the row's CDF copy as `avm_write_symbol` would; pass 2 replays
    into the `avm_writer`. Check: streams byte-identical to today on the 1080p sources, 8 and 10
    bits, 16K, and `test_random_decisions`.
-   Done (`src/bitstream/symbol_log.h`): byte-identical on AIR OP 10 / 8 bits, AIR with delta-q and
-   TMV, AMBITIOUS MISSION at the default q and at qindex 40, 4K and 16K; all tests pass. (The
+   Done (`src/bitstream/symbol_log.h`): byte-identical on anime A 10 / 8 bits, anime A with delta-q and
+   TMV, anime B at the default q and at qindex 40, 4K and 16K; all tests pass. (The
    design's one `avm_od_ec_encode_cdf_q` was a comment, not a call.)
 2. **Row workers in a wavefront.** One TileCoder per superblock row: its own MACROBLOCKD, mc buffers,
    left context and CDF copy; the above context arrays and the mi grid are shared (each row writes
@@ -57,9 +57,9 @@ to be measured. Stage 1 below must give byte-identical streams.
    Done: all superblock rows of all tiles are one row-major job on the thread pool (a row only
    waits on rows listed before it); row workers come from a pool in CodecState (MACROBLOCKD copied
    from the tile's, own CDFs and scratch), so memory follows the rows coded at once. Output does
-   not depend on the thread count (`--threads 1` gives the same bytes). AVM decodes AIR OP 10 / 8
-   bits, delta-q + TMV, qindex 40 and 4K equal to `--recon`. BD-rate against stage 1 (Y): AM -0.19%,
-   yo -0.13%, AIR +0.57%, kaguya -0.60%, md +0.12%. Time 1.16-1.33x faster on a loaded machine;
+   not depend on the thread count (`--threads 1` gives the same bytes). AVM decodes anime A 10 / 8
+   bits, delta-q + TMV, qindex 40 and 4K equal to `--recon`. BD-rate against stage 1 (Y): anime B -0.19%,
+   yo -0.13%, anime A +0.57%, anime C -0.60%, md +0.12%. Time 1.16-1.33x faster on a loaded machine;
    the clean speed run is still to do.
 3. **Tiles in a frame and leaf B frames share the pool**: with row workers, a 1080p frame has ~14
    runnable rows instead of 2 tiles; the frame-parallel leaf B frames add more.

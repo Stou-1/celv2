@@ -11,7 +11,7 @@ with the contexts BlockWriter writes with. Fixed point as C17 (`rd_int.h`): bits
 **Tech Stack:** C++17, AVM's entropy tables and context helpers (txb_common.h), the existing ctest suite.
 
 **Spec:** docs/superpowers/specs/2026-11-06-real-cost-trellis-design.md (Q1, Speed, Tests). The user chose Q1 at Qc on
-2026-11-10 ("A") after Q0c fell short on Dragon Maid (docs/reports/2026-11-04-av1-gap-breakdown.md, Q0c).
+2026-11-10 ("A") after Q0c fell short on anime D (docs/reports/2026-11-04-av1-gap-breakdown.md, Q0c).
 
 ## Global Constraints
 

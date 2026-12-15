@@ -23,8 +23,8 @@ Per frame, luma only (chroma as today):
 - **Not searched**: the unit size (128, as today; 256 and 512 would reuse the same per-unit sums, a later step if the
   per-unit types leave a gap), per-unit taps (not measured by the gate), temporal prediction of the frame filters.
 
-The smallest search that keeps the gate's two parts: the unit types (WIENER_NONSEP where PC_WIENER loses: Angel Beats'
--9.28% and Dragon Maid's -0.75% in `rfk`) and the class count (AM's -1.98% and crowd_run's -1.12%).
+The smallest search that keeps the gate's two parts: the unit types (WIENER_NONSEP where PC_WIENER loses: anime F'
+-9.28% and anime D's -0.75% in `rfk`) and the class count (anime B's -1.98% and crowd_run's -1.12%).
 
 ## How it runs (CodecState::restore())
 
@@ -43,7 +43,7 @@ The smallest search that keeps the gate's two parts: the unit types (WIENER_NONS
 3. **Search** (no pixel pass): for each C, fit over every unit, decide the units, refit over the units that took
    WIENER_NONSEP, decide again. A unit's WIENER_NONSEP error is its error without restoration less the estimated gain
    (2 t.v - t.A.t) / 128^2 summed over its 16 class indices with their class's taps, plus 1/12 a sample (the filter's
-   rounding; without it Angel Beats' and AIR's low rates took units the filter did not pay for). Per class: the subset
+   rounding; without it anime F' and anime A's low rates took units the filter did not pay for). Per class: the subset
    by J at match 0 (the zero filter), then of the 3 dictionary filters nearest the fit (L1) the one that codes it in the
    fewest bits, or one of those 3 as it is. The 8 class counts run on 8 threads, each with its own filters and
    dictionary (frame_filter_class_bits() takes them); kept: the least J over C and frame type, in count order.
@@ -51,7 +51,7 @@ The smallest search that keeps the gate's two parts: the unit types (WIENER_NONS
    PC_WIENER units' pass-1 output copied back. Each WIENER_NONSEP unit's exact error is measured and the units are decided
    again on exact errors (WIENER_NONSEP only where measured); if that plan's J is not below the best plan without
    WIENER_NONSEP (PC_WIENER flags or NONE, exact already), that one is taken (the fit's in-sample estimate is optimistic:
-   without this check AIR lost 0.59% YUV). The frame type follows the final unit types.
+   without this check anime A lost 0.59% YUV). The frame type follows the final unit types.
 
 ## The cost: J = SSE + sse_per_bit x bits, the bits as AVM codes them
 
@@ -106,17 +106,17 @@ path has used since ec816ba, now the only one.
 
 BD-rate against e1f29da (tools/c17/bd_run.py, 8 sources, q100-190), PSNR-YUV 6:1:1 / PSNR-Y, %:
 
-| | air | md | am | ck | ab | yo | cr | pa | mean | worst |
+| | aa | md | am | ck | ab | yo | cr | pa | mean | worst |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 33 frames | -0.80 / -1.04 | -0.69 / -1.09 | -1.22 / -1.68 | -0.31 / -0.37 | -4.19 / -4.97 | -0.82 / -1.01 | -0.39 / -0.53 | -0.74 / -0.87 | **-1.15 / -1.45** | cr -0.39 |
 | 120 frames | -0.55 / -0.75 | -3.01 / -3.72 | -1.26 / -1.65 | -0.63 / -0.75 | -2.36 / -2.83 | -0.73 / -1.05 | -0.40 / -0.54 | -1.18 / -1.35 | **-1.26 / -1.58** | cr -0.40 |
 
-The BD bar holds at both lengths (YUV mean -0.5% or better, no source above +0.3%, AB and AM past -1%); no source is
-worse on Y. The gate's -9.49% on Angel Beats was F0's unit types on F0's decisions; CelV2's own search gets -2.4 to -4.2%.
+The BD bar holds at both lengths (YUV mean -0.5% or better, no source above +0.3%, AB and anime B past -1%); no source is
+worse on Y. The gate's -9.49% on anime F was F0's unit types on F0's decisions; CelV2's own search gets -2.4 to -4.2%.
 
-Variants, 33 frames, YUV mean: sums on every row -1.05; every fourth row -0.99 (Dragon Maid -0.21); class counts 1, 4,
-16 only -1.08; also the chroma fit on every other row (an offset candidate, -15 ms CPU) -1.06 (120 frames -1.24, AIR
--0.29); the first build, without the rounding term and the exact plan check, -0.84 with AIR +0.59.
+Variants, 33 frames, YUV mean: sums on every row -1.05; every fourth row -0.99 (anime D -0.21); class counts 1, 4,
+16 only -1.08; also the chroma fit on every other row (an offset candidate, -15 ms CPU) -1.06 (120 frames -1.24, anime A
+-0.29); the first build, without the rounding term and the exact plan check, -0.84 with anime A +0.59.
 
 Speed of the first build (S1, speed_ab.ps1's S1 runs, 5 rounds, medians): CPU a frame +2.0%, fps -8.1%; with the
 chroma fit on every other row CPU +3.4%, fps -5.9%. From the profile (150 frames): the LR fit stage 33.7 -> 72.8 ms
@@ -155,13 +155,13 @@ options): the plans are 2-3 ms CPU, not where the cost is.
 
 ### Speed against e1f29da (LR part 3 and the offsets)
 
-speed_ab.ps1 runs S1 (5 rounds), S2air and yo (3 rounds), medians (paired medians in brackets), the shell at normal
+speed_ab.ps1 runs S1 (5 rounds), S2aa and yo (3 rounds), medians (paired medians in brackets), the shell at normal
 priority:
 
 | | CPU a frame | fps |
 |---|---|---|
 | S1 | -0.74% (+0.13%) | +2.16% (+2.75%) |
-| S2air | -2.51% (-0.71%) | +8.38% (+9.28%) |
+| S2aa | -2.51% (-0.71%) | +8.38% (+9.28%) |
 | yo | -2.11% (-2.23%) | +0.71% (+0.53%) |
 
 The runs move by 1-2% CPU and 2-4% fps between sessions: before 290bc0c, 15 S1 rounds over three sessions gave CPU

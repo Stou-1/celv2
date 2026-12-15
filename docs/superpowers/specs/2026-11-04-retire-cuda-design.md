@@ -25,7 +25,7 @@ that remains beside it.
    - Every test passes with the Vulkan engine as the GPU (`--device vulkan`).
    - The CLI device tests use the CPU engine and Vulkan as the pair that must match.
    - Speed, CUDA against Vulkan on the RTX 5090, with the speed budget's runs (S1-S4: 1080p 600-frame
-     anime, the three mixed stretches, AM 4K, `--preset max`) and a16k: whole-encode fps and the
+     anime, the three mixed stretches, anime B 4K, `--preset max`) and a16k: whole-encode fps and the
      engine's time from `CELV2_PROFILE`.
    - The stale CMake comment ("Vulkan ... not used by the encoder yet") is corrected.
    - If Vulkan is more than 5% slower in a whole encode anywhere, its kernels are tuned before step 2,

@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use CelV2, please cite it as below."
+title: "CelV2: an open-source AV2 video encoder with Vulkan GPU acceleration"
+type: software
+authors:
+  - name: "CelV2 authors"
+license: BSD-3-Clause-Clear
+version: "0.4.1"
+date-released: "2026-12-01"
+repository-code: "https://github.com/Stou-1/celv2"
+url: "https://stou-1.github.io/celv2/"
+keywords:
+  - AV2
+  - video encoder
+  - video codec
+  - Vulkan
+  - GPU

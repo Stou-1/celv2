@@ -16,7 +16,7 @@ Under the amendments stage A's BD-rate bars are what this report states, not a s
     difference (it never threw in these runs).
   - Frames are keyed by the display order hint and the references' display order hints (a GOP trial or another
     chunk codes a frame with other references). Every file here had distinct keys (33 frames: 31-32 inter frames
-    a file; Dragon Maid 120 frames: 118).
+    a file; anime D 120 frames: 118).
   - `X_MVS_IN=<file>`: `Pass::inter_side()` prices each single trial against the stack of the cell at the
     trial's top left: NEARMV's symbol + (i + 1) where entry i equals the MV, else NEWMV's + (k + 1) + `X_MVW` x
     the two `mvd_comp_bits()` against the nearest entry k (L1, the first such), as BlockWriter estimates them.
@@ -44,7 +44,7 @@ Under the amendments stage A's BD-rate bars are what this report states, not a s
 |---|---|---|---|---|
 | S1 mxam600 (`--tune animation`) | f554ca65... | same | same | same |
 | s1cut (16 frames in the file) | fbd9eb0a... | same | same | same |
-| g_air (`--tune animation`) | f18cee94... | same | same | same |
+| g_aa (`--tune animation`) | f18cee94... | same | same | same |
 | g_yo | e980e16c... | same | same | same |
 
 The branch's product build (the `mvd_comp_bits()` move) and the gate build without the switches give 55e0f9c's
@@ -79,41 +79,41 @@ The best cell is `X_MVW` 0.5 at 0.025. Per source (YUV / Y / SSIMULACRA2):
 
 | Source | 0.5, 0.025 | 0.5, 0.03 | 1.0, 0.025 | 1.0, 0.03 |
 |---|---|---|---|---|
-| AIR | +1.278 / +1.038 / +1.132 | +0.989 / +1.046 / +1.063 | +1.922 / +1.728 / +2.372 | +1.692 / +1.624 / +1.538 |
-| Dragon Maid | -1.168 / -1.138 / -3.026 | -0.948 / -0.673 / -4.462 | -1.225 / -1.269 / -4.195 | -0.934 / -0.585 / -6.081 |
-| AM | +0.423 / +0.232 / +1.706 | -0.094 / -0.091 / -0.827 | +0.386 / +0.347 / +1.527 | -0.016 / +0.125 / -0.543 |
-| chika | +0.500 / +0.529 / +0.006 | +0.905 / +1.250 / +0.507 | +1.378 / +1.643 / +2.249 | +2.134 / +2.640 / +1.784 |
-| Angel Beats | +1.057 / +1.033 / +2.353 | +1.722 / +1.961 / +2.828 | +1.363 / +1.438 / +1.162 | +1.862 / +2.269 / +3.570 |
-| 蜷画搗 | +0.182 / +0.076 / -0.135 | -0.423 / -0.024 / -1.500 | +0.496 / +0.470 / -0.245 | +0.233 / +0.950 / -0.690 |
+| anime A | +1.278 / +1.038 / +1.132 | +0.989 / +1.046 / +1.063 | +1.922 / +1.728 / +2.372 | +1.692 / +1.624 / +1.538 |
+| anime D | -1.168 / -1.138 / -3.026 | -0.948 / -0.673 / -4.462 | -1.225 / -1.269 / -4.195 | -0.934 / -0.585 / -6.081 |
+| anime B | +0.423 / +0.232 / +1.706 | -0.094 / -0.091 / -0.827 | +0.386 / +0.347 / +1.527 | -0.016 / +0.125 / -0.543 |
+| anime E | +0.500 / +0.529 / +0.006 | +0.905 / +1.250 / +0.507 | +1.378 / +1.643 / +2.249 | +2.134 / +2.640 / +1.784 |
+| anime F | +1.057 / +1.033 / +2.353 | +1.722 / +1.961 / +2.828 | +1.363 / +1.438 / +1.162 | +1.862 / +2.269 / +3.570 |
+| live A | +0.182 / +0.076 / -0.135 | -0.423 / -0.024 / -1.500 | +0.496 / +0.470 / -0.245 | +0.233 / +0.950 / -0.690 |
 | crowd_run | +1.817 / +1.839 / +0.712 | +2.012 / +2.212 / +0.310 | +3.361 / +3.516 / +1.383 | +3.845 / +4.096 / +1.118 |
 | park_joy | +0.716 / +0.943 / +0.247 | +1.148 / +1.469 / +0.014 | +1.557 / +1.950 / +0.098 | +2.133 / +2.597 / +0.416 |
 | **Mean** | **+0.601 / +0.569 / +0.374** | +0.664 / +0.894 / -0.258 | +1.155 / +1.228 / +0.544 | +1.369 / +1.714 / +0.139 |
 
 (0.035: 1.0 has ck +2.834, ab +3.123, cr +4.275 YUV; 0.5 has ck +2.324, ab +1.984, cr +2.370; both in their
 result.txt.) Half the weight on the difference bits is better in every column, as the first try found; a lower
-pass weight is better on YUV and Y, a higher one on SSIMULACRA2. Dragon Maid is the only source that gains on
+pass weight is better on YUV and Y, a higher one on SSIMULACRA2. anime D is the only source that gains on
 every cell.
 
 ## With the stack trials (`X_MVN=1`), at 0.025
 
 | Source | `X_MVW` 0.5: against HEAD | against the price alone (0.5) | `X_MVW` 1.0: against the price alone (1.0) |
 |---|---|---|---|
-| AIR | +1.434 / +1.059 / +2.178 | +0.155 / +0.024 / +1.041 | +0.476 / +0.333 / +0.310 |
-| Dragon Maid | -0.693 / -0.684 / -0.918 | **+0.480** / +0.459 / +2.185 | **+0.906** / +1.067 / +5.861 |
-| AM | +0.446 / +0.204 / +0.762 | +0.022 / -0.028 / -0.938 | -0.034 / -0.253 / +0.381 |
-| chika | +0.799 / +0.685 / -0.070 | +0.293 / +0.150 / -0.094 | **+0.521** / +0.006 / +0.233 |
-| Angel Beats | -1.219 / -1.476 / -1.369 | -2.244 / -2.474 / -3.635 | -2.337 / -2.708 / -2.045 |
-| 蜷画搗 | +0.392 / +0.061 / +0.080 | +0.210 / -0.015 / +0.216 | -0.117 / -0.114 / +0.215 |
+| anime A | +1.434 / +1.059 / +2.178 | +0.155 / +0.024 / +1.041 | +0.476 / +0.333 / +0.310 |
+| anime D | -0.693 / -0.684 / -0.918 | **+0.480** / +0.459 / +2.185 | **+0.906** / +1.067 / +5.861 |
+| anime B | +0.446 / +0.204 / +0.762 | +0.022 / -0.028 / -0.938 | -0.034 / -0.253 / +0.381 |
+| anime E | +0.799 / +0.685 / -0.070 | +0.293 / +0.150 / -0.094 | **+0.521** / +0.006 / +0.233 |
+| anime F | -1.219 / -1.476 / -1.369 | -2.244 / -2.474 / -3.635 | -2.337 / -2.708 / -2.045 |
+| live A | +0.392 / +0.061 / +0.080 | +0.210 / -0.015 / +0.216 | -0.117 / -0.114 / +0.215 |
 | crowd_run | +1.771 / +1.747 / +1.017 | -0.046 / -0.091 / +0.303 | +0.108 / +0.001 / +0.364 |
 | park_joy | +0.785 / +0.954 / -0.061 | +0.068 / +0.010 / -0.306 | +0.002 / -0.092 / +0.287 |
 | **Mean** | **+0.465 / +0.319 / +0.202** | -0.133 / -0.246 / -0.154 | -0.059 / -0.220 / +0.701 |
 
 (`X_MVW` 1.0 with `X_MVN` against HEAD: +1.095 / +1.003 / +1.226.) The trials do what diagnosis B said for
-Angel Beats (-2.2 to -2.3% YUV against the price alone) and cost on Dragon Maid.
+anime F (-2.2 to -2.3% YUV against the price alone) and cost on anime D.
 
 - **Keep rule for `X_MVN`** (6ecdfb1: no source over +0.3% YUV against the price alone at 33 frames): not met at
-  either weight (Dragon Maid +0.480% at 0.5; Dragon Maid, AIR and chika at 1.0). **AM: +0.022% / -0.034% YUV.**
-- **AM's bytes at q130 with `X_MVN=1`** (the amended mechanism check's bar, here on the gate's product path):
+  either weight (anime D +0.480% at 0.5; anime D, anime A and anime E at 1.0). **anime B: +0.022% / -0.034% YUV.**
+- **anime B's bytes at q130 with `X_MVN=1`** (the amended mechanism check's bar, here on the gate's product path):
   371182 against the price alone's 368258, **+0.79%** (0.5); +0.84% at 1.0; against HEAD's 367408, +1.03%. Over
   the 0.5% bar. Under stage A that may be the stale stack (the trials are run 1's S_r[0..1], not the stack the
   block is coded with); stage B is where that is told apart.
@@ -132,7 +132,7 @@ not the pair's own stack, so this is no value for stage B's form (where the spec
 ## Run 3 (drift), at 0.5, 0.025
 
 Run 3 (run 2's stacks) against HEAD: +0.657 / +0.625 / +0.500 (YUV / Y / SSIMULACRA2), against run 2's +0.601 /
-+0.569 / +0.374. **+0.057 points on the YUV mean**, within the 0.3 bar; per source -0.15 (AM) to +0.21 (AIR)
++0.569 / +0.374. **+0.057 points on the YUV mean**, within the 0.3 bar; per source -0.15 (anime B) to +0.21 (anime A)
 against run 2 directly. Stacks nearer the encode's own decisions did not help, so the stale stack does not
 explain the loss of the price alone; if anything stage A overstates slightly (run 3 is a little worse). Run 3 at
 the `X_MVN` setting was not run (its run 2 is not the best setting by the bars, and none passes).
@@ -141,27 +141,27 @@ the `X_MVN` setting was not run (its run 2 is not the best setting by the bars, 
 
 | Configuration | YUV mean <= -0.5% and md or ab <= -1.5% | Y: no source over +1% | SSIMULACRA2 mean <= 0% (sources over +1%) |
 |---|---|---|---|
-| 1.0, 0.025 | no (+1.155) | no | no (air, am, ck, ab, cr) |
-| 1.0, 0.03 | no (+1.369) | no | no (air, ck, ab, cr) |
-| 1.0, 0.035 | no (+1.774) | no | -0.153 at 33 frames, turns on md: no with md at 120 frames (air, ck, ab) |
-| 0.5, 0.025 | no (+0.601) | no | no (air, am, ab) |
-| 0.5, 0.03 | no (+0.664) | no | -0.258 at 33 frames, turns on md: no with md at 120 frames (air, ab) |
+| 1.0, 0.025 | no (+1.155) | no | no (aa, am, ck, ab, cr) |
+| 1.0, 0.03 | no (+1.369) | no | no (aa, ck, ab, cr) |
+| 1.0, 0.035 | no (+1.774) | no | -0.153 at 33 frames, turns on md: no with md at 120 frames (aa, ck, ab) |
+| 0.5, 0.025 | no (+0.601) | no | no (aa, am, ab) |
+| 0.5, 0.03 | no (+0.664) | no | -0.258 at 33 frames, turns on md: no with md at 120 frames (aa, ab) |
 | 0.5, 0.035 | no (+1.031) | no | yes, -0.660 (ab), not on md alone (-0.07 without it) |
-| 0.5, 0.025, `X_MVN` | no (+0.465; ab -1.219) | no | no (air, cr) |
-| 1.0, 0.025, `X_MVN` | no (+1.095) | no | no (air, md, am, ck, cr) |
-| 0.5, 0.025, `X_MVCB` 10 | no (+0.435) | no | no (air, am, ab) |
+| 0.5, 0.025, `X_MVN` | no (+0.465; ab -1.219) | no | no (aa, cr) |
+| 1.0, 0.025, `X_MVN` | no (+1.095) | no | no (aa, md, am, ck, cr) |
+| 0.5, 0.025, `X_MVCB` 10 | no (+0.435) | no | no (aa, am, ab) |
 | Run 3 against run 2 | +0.057 points: within 0.3 | | |
 
-Dragon Maid at 120 frames (the 8a798c9 rule: md's SSIMULACRA2 at 33 frames decides nothing alone), run 1 and the
+anime D at 120 frames (the 8a798c9 rule: md's SSIMULACRA2 at 33 frames decides nothing alone), run 1 and the
 two cells redone at 120 frames: 0.5, 0.03: YUV -0.465%, Y +1.101%, SSIMULACRA2 **-1.367%** (-4.462% at 33);
 1.0, 0.035: YUV +1.268%, Y +3.790%, SSIMULACRA2 **-0.520%** (-5.811% at 33). With those in place of the 33-frame
 md the means become +0.129% and +0.508%: both fail.
 
 Stage A's best setting (`X_MVW` 0.5, weight 0.025, `X_MVN` on: YUV +0.465%) is under every bar. The amended spec
 builds stage B regardless if the mechanism check passes; this report changes nothing there. What stage A says
-for it: the price alone loses on 5 to 7 of 8 sources at every cell (Dragon Maid gains at all six, AM and 蜷画搗 at some), the difference
-weight wants to be about half, the stack trials gain where diagnosis B said (Angel Beats) and lose on Dragon
-Maid and AM's bytes; the drift test does not blame the stale stack for the price's loss.
+for it: the price alone loses on 5 to 7 of 8 sources at every cell (anime D gains at all six, anime B and live A at some), the difference
+weight wants to be about half, the stack trials gain where diagnosis B said (anime F) and lose on anime D
+and anime B's bytes; the drift test does not blame the stale stack for the price's loss.
 
 ## Skip mode (8a798c9)
 
@@ -193,15 +193,15 @@ was not rerun here (stage B checks it first, per the amendment).
 ## Oracle build
 
 `-DCELV2_ORACLE=ON -DCELV2_MVS_GATE=ON` builds (celv2enc and oracle_dump). Smoke test without the replay
-(g_air 9 frames q130): `X_MVS_OUT` gives the same bytes as the oracle build without it, `X_MVS_IN` with `X_MVN=1`
+(g_aa 9 frames q130): `X_MVS_OUT` gives the same bytes as the oracle build without it, `X_MVS_IN` with `X_MVN=1`
 reads all 8 inter frames' stacks. With the replay (forced trees, imported blocks) it was not run: the switches
 sit before the import paths (`write_stacks()` before `inter_block_mode_info()`, the price in `inter_side()` which
 `leaf()` also calls), so they should work there, but that is untested.
 
 ## Not checked
 
-- The mechanism check (class s side-bit gap on Dragon Maid, class n on Angel Beats, and AM): left to the main
+- The mechanism check (class s side-bit gap on anime D, class n on anime F, and anime B): left to the main
   session with the diagnosis B tools.
-- Run 3 at the `X_MVN` setting; Dragon Maid at 120 frames for the configurations whose verdict does not turn on it.
+- Run 3 at the `X_MVN` setting; anime D at 120 frames for the configurations whose verdict does not turn on it.
 - gui_tests' two process cases on an idle machine (they fail the same way at 55e0f9c under this load).
 - The access violation in one encode (not reproduced in 5 reruns).

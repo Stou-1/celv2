@@ -8,14 +8,14 @@
 
 **Better on every metric, every source within the bar, but short of the spec's PSNR bar (mean -3%): to the user.**
 
-| 120 frames, q100-190, BD-rate on against off | AIR | DM | AM | chika | AB | 吉村 | crowd_run | park_joy | mean |
+| 120 frames, q100-190, BD-rate on against off | anime A | DM | anime B | anime E | AB | live A | crowd_run | park_joy | mean |
 |---|---|---|---|---|---|---|---|---|---|
 | global PSNR-Y | -1.20 | -0.91 | -2.21 | -0.77 | -3.02 | -0.65 | -1.35 | -2.78 | **-1.61** |
 | SSIMULACRA2 | -0.98 | +0.24 | -0.26 | +0.41 | -1.14 | -0.04 | +0.32 | -1.82 | **-0.41** |
 | XPSNR-Y | -1.27 | -0.75 | -2.00 | -0.76 | -3.40 | -0.49 | -0.03 | -1.62 | **-1.29** |
 
 Q2's bar: PSNR mean -3% or better (missed: -1.61%), SSIMULACRA2 and XPSNR means 0 or better (met), no source over +1% by
-either (met: worst chika +0.41% SSIMULACRA2). Live action, where R4 (`--rd-zero`) lost detail, gains here too.
+either (met: worst anime E +0.41% SSIMULACRA2). Live action, where R4 (`--rd-zero`) lost detail, gains here too.
 
 ## The weight
 
@@ -25,11 +25,11 @@ sources, global PSNR-Y:
 | weight | x1 | x0.7 | x0.5 | x0.35 | x0.25 |
 |---|---|---|---|---|---|
 | mean | +1.91% | -0.83% | **-1.91%** | -1.74% | -0.85% |
-| worst | +4.80 (crowd_run) | +0.92 (AIR) | **-1.00 (chika)** | -0.26 | +0.79 |
+| worst | +4.80 (crowd_run) | +0.92 (anime A) | **-1.00 (anime E)** | -0.26 | +0.79 |
 
 ## Speed (`tools/c17/speed_ab.ps1 -NewArgs "--real-trellis 1"`, medians)
 
-| | S1 | S2 AIR | S2 DM | 吉村 | S3 | S4 |
+| | S1 | S2 anime A | S2 DM | live A | S3 | S4 |
 |---|---|---|---|---|---|---|
 | CPU a frame | -0.2% | +1.0% | +1.3% | +1.9% | -0.4% | -0.1% |
 | fps | -1.3% | -2.2% | -4.5% | -2.7% | -1.0% | +2.1% |

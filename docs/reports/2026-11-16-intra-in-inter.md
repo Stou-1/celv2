@@ -8,23 +8,23 @@ default, without `--rd-intra`. Measured numbers only; the scripts and every bd.c
 
 | Part | Gate (33 frames, 8 sources) | Verdict |
 |---|---|---|
-| 1, `--intra64-inter 1`, charge 0-32 x scale 1.0 / 1.1 | best cell = X_G11's own (32 bits, x1.1): Dragon Maid -0.42%, Angel Beats -1.28% YUV | **miss** (bar -1% and -1.5%). Lower charges lose on every anime source |
-| 2, `--intra64-alt M`, against the default (part 1 missed) | M 2: Dragon Maid -1.66%, Angel Beats -1.81%, mean -0.565% YUV; M 100: -1.79%, -1.80%, -0.584% | **miss on Dragon Maid** (bar -2%); Angel Beats and the mean pass |
-| 2, mechanism check (diagnosis B's build, Dragon Maid L1) | 29.3% of the leaves coded the alternative at M 2 | **miss** (bar: half) |
-| 2, 120-frame final, M 2 | YUV mean **-1.257%** (Dragon Maid -2.31%, Angel Beats -3.47%), PSNR-Y worst +0.07%, SSIMULACRA2 -2.31% (no source worse) | passes the row's final line (-0.5%) and the common bar |
+| 1, `--intra64-inter 1`, charge 0-32 x scale 1.0 / 1.1 | best cell = X_G11's own (32 bits, x1.1): anime D -0.42%, anime F -1.28% YUV | **miss** (bar -1% and -1.5%). Lower charges lose on every anime source |
+| 2, `--intra64-alt M`, against the default (part 1 missed) | M 2: anime D -1.66%, anime F -1.81%, mean -0.565% YUV; M 100: -1.79%, -1.80%, -0.584% | **miss on anime D** (bar -2%); anime F and the mean pass |
+| 2, mechanism check (diagnosis B's build, anime D L1) | 29.3% of the leaves coded the alternative at M 2 | **miss** (bar: half) |
+| 2, 120-frame final, M 2 | YUV mean **-1.257%** (anime D -2.31%, anime F -3.47%), PSNR-Y worst +0.07%, SSIMULACRA2 -2.31% (no source worse) | passes the row's final line (-0.5%) and the common bar |
 
 Both settings were committed off by default (the same bytes; b0192e2). Part 2 misses its 33-frame gate by 0.2-0.3 points
-on Dragon Maid and its mechanism check, yet passes the 120-frame final by a wide margin. **The plan session then decided
+on anime D and its mechanism check, yet passes the 120-frame final by a wide margin. **The plan session then decided
 the flip** (it takes effect at the merge into feat/intra-rd): `--intra64-alt` is **2 by default** on this branch since the
 follow-up commit (see "Default on"); `--intra64-inter` stays off (the plan gates it again after row 2 and removes it on
 another miss).
 
 ## Default on: `--intra64-alt 2` (follow-up)
 
-- The check asked first: with `--intra64-alt 2`, are S1, g_air and g_yo (33 frames q130, `--workers 2`) the same bytes at
-  CELV2_RD_SHARE=0 and 8? Before the fix: S1 and g_yo the same, **g_air different**.
-- Why: not the alternative. a0ab0c1 itself, with no setting, gives other bytes on g_air at share 8 (md5 F18CEE94 at 0,
-  9F5CEAF9 at 8; S1 and g_yo the same). CELV2_RD_VERIFY=1 at share 8 stops on g_air at the first intra trial whose GPU slot
+- The check asked first: with `--intra64-alt 2`, are S1, g_aa and g_yo (33 frames q130, `--workers 2`) the same bytes at
+  CELV2_RD_SHARE=0 and 8? Before the fix: S1 and g_yo the same, **g_aa different**.
+- Why: not the alternative. a0ab0c1 itself, with no setting, gives other bytes on g_aa at share 8 (md5 F18CEE94 at 0,
+  9F5CEAF9 at 8; S1 and g_yo the same). CELV2_RD_VERIFY=1 at share 8 stops on g_aa at the first intra trial whose GPU slot
   is not the CPU's J (e.g. superblock (64, 0) block 90, mode 1: 313626024 against 313691560), the gap a multiple of 2^16 in
   each case seen; test_vk_kernels' `rd_scoring_matches_cpu` fails the same way on a0ab0c1.
 - First done (5fad19c): the GPU's share stayed off while `--intra64-alt` was above 0. **Reverted**: the cause was the
@@ -33,9 +33,9 @@ another miss).
   `rd_scoring_matches_cpu` passes, and share 0 and 8 give the same bytes on all three sources, with `--intra64-alt 0`
   and with the default. `--intra64-alt` no longer touches the share (pipeline.cpp, main.cpp's text). cmake/vulkan.cmake
   now refuses any slangc whose `slangc -v` is not 2026.19 (the SDK's says 2026.17-25), with a message naming
-  CELV2_SLANGC (its own commits; README one line). CELV2_RD_VERIFY=1 at share 8 on g_air with the default: no
+  CELV2_SLANGC (its own commits; README one line). CELV2_RD_VERIFY=1 at share 8 on g_aa with the default: no
   mismatch in 561 superblock rows on the GPU, md5 5AD111E0 (share 0's).
-- md5 (S1 / g_air / g_yo, 33 frames q130, `--workers 2`, slang-2026.19; celv2-bench\r5\fin):
+- md5 (S1 / g_aa / g_yo, 33 frames q130, `--workers 2`, slang-2026.19; celv2-bench\r5\fin):
 
   | Build | share 0 | share 8 |
   |---|---|---|
@@ -77,10 +77,10 @@ another miss).
 
 ## Part 1: the charge and the scale on the three 64 sizes (33 frames)
 
-BD-rate new against a0ab0c1, PSNR-YUV 6:1:1 per source, the means of YUV, Y and SSIMULACRA2 (SS2), Dragon Maid's SS2
-beside them (plan ebaf953). Bar: Dragon Maid -1% and Angel Beats -1.5% YUV.
+BD-rate new against a0ab0c1, PSNR-YUV 6:1:1 per source, the means of YUV, Y and SSIMULACRA2 (SS2), anime D's SS2
+beside them (plan ebaf953). Bar: anime D -1% and anime F -1.5% YUV.
 
-| Charge, scale | YUV mean | Y mean (worst) | SS2 mean | md SS2 | air | md | am | ck | ab | yo | cr | pa |
+| Charge, scale | YUV mean | Y mean (worst) | SS2 mean | md SS2 | aa | md | am | ck | ab | yo | cr | pa |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 0, x1.0 | +3.083 | +2.942 (+8.82) | +3.227 | -3.36 | +8.69 | +2.50 | +2.52 | +7.53 | +0.29 | +3.54 | -0.12 | -0.28 |
 | 0, x1.1 | +2.258 | +2.090 (+6.65) | +1.924 | -4.39 | +6.48 | +2.52 | +1.37 | +6.69 | -1.21 | +2.24 | -0.03 | +0.00 |
@@ -95,21 +95,21 @@ beside them (plan ebaf953). Bar: Dragon Maid -1% and Angel Beats -1.5% YUV.
 
 - The 32 / x1.1 cell repeats the oracle gate of X_G11 (celv2-bench\gates16\bd_g11.txt) to the third decimal: the setting
   is X_G11's trials as built.
-- Best cell per source (YUV): air, am, ab, yo at 32 x1.1; md at 24-32 (-0.41 / -0.42, within noise of each other); ck at
+- Best cell per source (YUV): aa, am, ab, yo at 32 x1.1; md at 24-32 (-0.41 / -0.42, within noise of each other); ck at
   32 x1.0; cr and pa at 8 x1.0 (-0.13, -0.37). By the spec's letter the best charges differ by 24 bits (cr, pa against
   the rest), so "the constant failing as predicted" holds; but the two that prefer 8 are live action and gain under 0.3
-  points from it, while every anime source loses steadily as the charge falls (air +8.7% at 0). The spec's expectation
+  points from it, while every anime source loses steadily as the charge falls (aa +8.7% at 0). The spec's expectation
   (flat anime wants a small charge) is **not** what was measured: with the trials judged from source edges, a smaller
   charge on 64 intra loses on exactly the flat anime sources. It agrees with the spec's reading that the charge stands in
   for the source-edge error, and that only coding the block (part 2) removes it.
-- SSIMULACRA2 gains everywhere from 8 x1.1 up on Dragon Maid (-4 to -8.5%) while PSNR does not follow.
+- SSIMULACRA2 gains everywhere from 8 x1.1 up on anime D (-4 to -8.5%) while PSNR does not follow.
 
 ## Part 2: the 64 intra block decided by coding it (33 frames)
 
-Against a0ab0c1 (part 1 missed, so the default is part 2's base). Bar: Dragon Maid -2%, Angel Beats -1.5%, mean -0.5% YUV.
+Against a0ab0c1 (part 1 missed, so the default is part 2's base). Bar: anime D -2%, anime F -1.5%, mean -0.5% YUV.
 M 3, M 100 (every whole 64x64 gets the alternative) and part 1's best with M 2 were added after the spec's three margins.
 
-| Margin | YUV mean | Y mean (worst) | SS2 mean | md SS2 | air | md | am | ck | ab | yo | cr | pa |
+| Margin | YUV mean | Y mean (worst) | SS2 mean | md SS2 | aa | md | am | ck | ab | yo | cr | pa |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1.25 | -0.527 | -0.291 (+0.11) | -2.145 | -7.20 | -0.07 | -1.33 | -0.05 | +0.05 | -1.80 | -0.10 | -0.21 | -0.70 |
 | 1.5 | -0.553 | -0.280 (+0.17) | -2.346 | -8.27 | -0.04 | -1.46 | -0.05 | +0.01 | -1.82 | -0.15 | -0.21 | -0.69 |
@@ -119,8 +119,8 @@ M 3, M 100 (every whole 64x64 gets the alternative) and part 1's best with M 2 w
 | part 1 (32, x1.1) + M 2 | -0.433 | -0.179 (+0.45) | -1.922 | -8.30 | +0.36 | -1.54 | +0.35 | -0.10 | -1.66 | +0.03 | -0.17 | -0.74 |
 
 - No source's SSIMULACRA2 is worse than +0.05% in any margin; no PSNR-Y over +1%.
-- Part 2 against part 1's best cell (the spec's anchor had part 1 passed), M 2: YUV mean -0.450%, Dragon Maid -1.25%,
-  Angel Beats -0.53%.
+- Part 2 against part 1's best cell (the spec's anchor had part 1 passed), M 2: YUV mean -0.450%, anime D -1.25%,
+  anime F -0.53%.
 - Part 1's trials and part 2 together are worse than part 2 alone: the pass's 64 intra choices from source edges take
   64x64s the coder would not.
 - Low half of the rate range (the lower half of the overlapping PSNR interval, the same cubic): M 2 -0.962% YUV mean,
@@ -130,7 +130,7 @@ The share of inter frames' whole 64x64s given the alternative, and of those code
 
 | Source | M 1.25 given | M 1.5 given | M 2 given | coded at M 2 (of all 64x64s) |
 |---|---|---|---|---|
-| air | 14.0% | 25.3% | 46.7% | 31 (0.2%) |
+| aa | 14.0% | 25.3% | 46.7% | 31 (0.2%) |
 | md | 87.7% | 88.6% | 90.4% | 2187 (14.2%) |
 | am | 19.6% | 31.3% | 53.4% | 271 (1.8%) |
 | ck | 24.5% | 30.4% | 40.3% | 67 (0.4%) |
@@ -139,14 +139,14 @@ The share of inter frames' whole 64x64s given the alternative, and of those code
 | cr | 28.3% | 44.6% | 70.4% | 84 (0.5%) |
 | pa | 50.7% | 67.5% | 84.6% | 1083 (7.1%) |
 
-The alternatives coded barely move with the margin (Dragon Maid 2085 -> 2187): where the coder takes the intra block the
+The alternatives coded barely move with the margin (anime D 2085 -> 2187): where the coder takes the intra block the
 pass's estimate was already close. The margin only decides how many 64x64s are coded twice.
 
 ### Mechanism check (diagnosis B's build)
 
 Build: diagnosis B's 50bca78 with this branch's patch applied (a detached worktree, wt-r5-oracle; wt-diagB untouched)
 and one oracle-only log line in `trial_64()` (display, position, which tree was kept; both in
-celv2-bench\r5\mech_oracle.patch). Dragon Maid, level 1 (avmenc's partitions), the four q, `--intra64-alt 2`; the
+celv2-bench\r5\mech_oracle.patch). anime D, level 1 (avmenc's partitions), the four q, `--intra64-alt 2`; the
 margin is measured against the pass's own tree's J (the forced tree's J is not summed). Joined with the `X_G11` dumps
 (celv2-bench\l1l2\diagb_g11\diff) on frame and 64x64: the leaves of 64 sizes that are class s with avmenc's choice intra.
 
@@ -167,20 +167,20 @@ margin is measured against the pass's own tree's J (the forced tree's J is not s
 
 ## 120-frame finals (part 2)
 
-| Margin | YUV mean | Y mean (worst) | SS2 mean (worst) | air | md | am | ck | ab | yo | cr | pa | Low half YUV |
+| Margin | YUV mean | Y mean (worst) | SS2 mean (worst) | aa | md | am | ck | ab | yo | cr | pa | Low half YUV |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2 | **-1.257** | -0.603 (+0.07) | -2.312 (-0.12) | -1.90 | -2.31 | -0.19 | -0.35 | -3.47 | -1.26 | -0.10 | -0.49 | -1.821 |
 | 100 | -1.268 | -0.600 (+0.07) | -2.336 (-0.12) | -1.90 | -2.34 | -0.19 | -0.53 | -3.40 | -1.22 | -0.10 | -0.49 | -1.867 |
 
 M 100 adds 0.01 points for 35% more CPU than M 2 (speed below); M 2 is the cell to take.
 
-SSIMULACRA2 per source at M 2: air -1.83, md -5.43, am -0.92, ck -2.03, ab -5.42, yo -1.42, cr -0.12, pa -1.33%. At 120
-frames the gain is twice the 33-frame one: air (-0.04 -> -1.90) and yo (-0.16 -> -1.26) gain where the 33 frames showed
+SSIMULACRA2 per source at M 2: aa -1.83, md -5.43, am -0.92, ck -2.03, ab -5.42, yo -1.42, cr -0.12, pa -1.33%. At 120
+frames the gain is twice the 33-frame one: aa (-0.04 -> -1.90) and yo (-0.16 -> -1.26) gain where the 33 frames showed
 nothing. Why (content past frame 33, longer GOPs) was not examined.
 
 ## Correctness, off, speed
 
-- Off (no setting): S1 (s1cut, 33 frames q130, --workers 2), g_air and g_yo (33 frames q130) md5 equal to a0ab0c1.
+- Off (no setting): S1 (s1cut, 33 frames q130, --workers 2), g_aa and g_yo (33 frames q130) md5 equal to a0ab0c1.
 - avmdec and dav2d equal to `--recon` on 8 sources x 4 q (33 frames): `--intra64-alt 2` and `--intra64-inter 1`: all 32
   equal each.
 - scripts\test.ps1 (a private TEMP; the PC shared with up to 20 encodes of other gates): 32 of 37 passed in the run.
@@ -207,7 +207,7 @@ nothing. Why (content past frame 33, longer GOPs) was not examined.
 
 ## Questions, with the defaults taken
 
-1. Part 2 misses its 33-frame gate on Dragon Maid (-1.66 / -1.79% against -2%) and its mechanism check (29% against half),
+1. Part 2 misses its 33-frame gate on anime D (-1.66 / -1.79% against -2%) and its mechanism check (29% against half),
    but passes the 120-frame final (YUV -1.26%, every source better, SSIMULACRA2 -2.31%). Make `--intra64-alt 2` the
    default? Answered by the plan session: yes, 2 by default, the flip at the merge into feat/intra-rd ("Default on").
 2. Part 1 misses: `--intra64-inter` stays a setting, off, at X_G11's 32 bits x1.1 (its best cell). Remove it instead?
@@ -220,4 +220,4 @@ celv2-bench\r5: base.exe (a0ab0c1), p.exe (b0192e2), seed_old.py (the old side o
 cells1.txt and cells2.txt (33-frame cells), final120.ps1 (120 frames, per source in parallel), table.py and low.py (the
 tables), mech.py (mechanism check, oracle.exe), share.py, decode_check.py, speed.ps1, share_md5.ps1 (the GPU-share md5
 check; p2.exe is the default-on build). Every BD number above is b0192e2 with the setting given explicitly; the default-on
-build gives the same bytes for `--intra64-alt 2` (S1, g_air, g_yo md5).
+build gives the same bytes for `--intra64-alt 2` (S1, g_aa, g_yo md5).

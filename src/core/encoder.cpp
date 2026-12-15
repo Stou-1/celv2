@@ -921,8 +921,8 @@ double TileCoder::intrabc_rd(MV dv) {
   int16_t res[64 * 64];
   residual_of(AVM_PLANE_Y, tx, pd->dst.buf, s, res);
   // kNearCopyCharge: a near copy's charge over its luma cost, for the chroma it leaves out: 128 bits' worth.
-  // 0 / 16 / 48 / 128 / 256 / 512 bits: Flash -3.81 / -4.28 / -4.53 / -4.79 / -4.69 / -4.69%, AIR +0.30 / +0.11 /
-  // +0.10 / -0.00 / +0.05 / +0.05%, Angel Beats -7.78 / -7.59 / -8.54 / -8.28 / -8.62 / -6.70%.
+  // 0 / 16 / 48 / 128 / 256 / 512 bits: Flash -3.81 / -4.28 / -4.53 / -4.79 / -4.69 / -4.69%, anime A +0.30 / +0.11 /
+  // +0.10 / -0.00 / +0.05 / +0.05%, anime F -7.78 / -7.59 / -8.54 / -8.28 / -8.62 / -6.70%.
   constexpr double kNearCopyCharge = 6.4;
   double extra = 0;
   for (int i = 0; i < near_n_; i++)
@@ -1236,8 +1236,8 @@ void TileCoder::residual_code(int plane, TX_SIZE tx_size, uint16_t* dst, int dst
     const bool tcq = tcq_of(type);
     if (type == DCT_DCT) fwd_dct(res, w, tx_size, enc_.coef_scale(plane, tx_size, xd_), coeff);
     double cost = 0;
-    // Rates weighted x0.5 against quantize()'s in the choice (33 frames 1080p q100-190, BD-rate AM demo /
-    // live action / AIR OP: x0.5 -0.10 / -0.05 / -0.25%, x0.25 -0.16 / +0.28 / +0.11%, the same speed).
+    // Rates weighted x0.5 against quantize()'s in the choice (33 frames 1080p q100-190, BD-rate anime B demo /
+    // live action / anime A: x0.5 -0.10 / -0.05 / -0.25%, x0.25 -0.16 / +0.28 / +0.11%, the same speed).
     constexpr double kf = 0.5;
     std::memset(try_dq, 0, sizeof(tran_low_t) * tx_size_2d[tx_size]);
     const int e = quantize(coeff, try_q, try_dq, tx_size, q_, plane, type, ntypes > 1 ? &cost : nullptr, tcq,
@@ -1411,7 +1411,7 @@ void TileCoder::ist_search(TX_SIZE tx, const tran_low_t* prim, int& eob, TX_TYPE
   const int nq = std::min(w, 32) * std::min(h, 32);
   const double step = av2_ac_quant_QTX(q_, 0, 0, kQDepth) / static_cast<double>(1 << (QUANT_TABLE_BITS + av2_get_tx_scale(tx)));
   const double inv_step2 = 1 / (step * step);  // equal_ac_dc_q: one step for DC and AC
-  // The rate's weight in this choice, against quantize()'s (33 frames 1080p q100-190, BD-rate am / yo / air):
+  // The rate's weight in this choice, against quantize()'s (33 frames 1080p q100-190, BD-rate am / yo / aa):
   // x1 +0.36 / +0.89 / -0.16% (fewer bytes, more lost PSNR), x0.5 -0.32 / -0.15 / -1.48%,
   // x0.25 -0.27 / -0.27 / -1.70%, x0.125 +0.38 / +0.21 / -1.00%.
   constexpr double kf = 0.25;
@@ -1706,8 +1706,8 @@ void TileCoder::code_row(BlockWriter& bw, int mi_row, int r, Wavefront& wf) {
     bw.set_intrabc_search([this](MV* dvs, int max) { return intrabc_candidates(dvs, max); },
                           [this](MV dv) { return intrabc_rd(dv); });
   }
-  // Chroma modes searched too (33 frames 1080p q100-190, BD-rate Y / YUV 6:1:1: AM demo -0.20 / -0.32%,
-  // live action -0.09 / +0.13%, AIR OP -0.40 / -0.49%; before, chroma took the luma mode).
+  // Chroma modes searched too (33 frames 1080p q100-190, BD-rate Y / YUV 6:1:1: anime B demo -0.20 / -0.32%,
+  // live action -0.09 / +0.13%, anime A -0.40 / -0.49%; before, chroma took the luma mode).
   if (own) bw.set_uv_search([this](UV_PREDICTION_MODE uv) { return intra_uv_satd(uv); });
   bw.set_cfl_factor(cfg.cfl_rd ? 1.0 : 1.2);
   if (cfg.cfl_rd && own) bw.set_uv_rd([this](UV_PREDICTION_MODE uv) { return intra_uv_rd(uv); });

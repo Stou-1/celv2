@@ -80,7 +80,7 @@ are known to `p` only (it runs in the coder).
 | G-q | q | 24.6 | nb <= 4 and MV spread <= 7.03 |
 | G-p | p | 14.7 | depth 0, level > 22, left 64 did not code p |
 | G-w | w | 13.8 | residual bits <= 3, no compound, colK 0 |
-| G-i | i | 8.8 | squared error over lambda > 236, level <= 38 (takes yo, air, cr almost whole; md 11%) |
+| G-i | i | 8.8 | squared error over lambda > 236, level <= 38 (takes yo, aa, cr almost whole; md 11%) |
 | G-l | l | 3.2 | no compound, level > 22 |
 
 - Order: G-q first, then by the table. G-l is built only if its refit rule skips over a third of l.

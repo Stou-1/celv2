@@ -56,7 +56,7 @@
 - `pipe` を `std::unique_ptr<Pipeline>` に。
 - 再構成は、試しがあるときは常に、ないときは今と同じく `--recon` / `--psnr` のときだけ持つ。
 
-- [ ] **Step 1: 変更前の exe で基準を作る**: `a.y4m` 17 フレームと 1080p の AM（30 s から 60 フレーム）を、`--refs 7 --qindex 130`、`--tune animation`、`--parallel-b 0` / `1` で符号化して保存。
+- [ ] **Step 1: 変更前の exe で基準を作る**: `a.y4m` 17 フレームと 1080p の anime B（30 s から 60 フレーム）を、`--refs 7 --qindex 130`、`--tune animation`、`--parallel-b 0` / `1` で符号化して保存。
 - [ ] **Step 2: 書き換える。**
 - [ ] **Step 3: 同じバイト列であることを確かめる**（Step 1 の全部を cmp）。`ctest` 全部。
 - [ ] **Step 4: コミット**
@@ -74,7 +74,7 @@
 - [ ] **Step 2: 失敗を確かめる**
 - [ ] **Step 3: 実装する**（オプション、既定値、試し、出力）。usage のコメントに `--preset max` と `--gop-trial` を書く。
 - [ ] **Step 4: テストを通す** `ctest`
-- [ ] **Step 5: 1080p で確かめる**: AM 混在区間（0 s、120 フレーム）で、`--preset max --deblock-search 0` 相当（Task 4 の前なので素の状態）と既定のサイズ・PSNR・速さ。
+- [ ] **Step 5: 1080p で確かめる**: anime B 混在区間（0 s、120 フレーム）で、`--preset max --deblock-search 0` 相当（Task 4 の前なので素の状態）と既定のサイズ・PSNR・速さ。
 - [ ] **Step 6: コミット**
 
 ### Task 4: フレームごとのデブロックの強さ
@@ -104,7 +104,7 @@
 **Files:** Create: `docs/design/2026-10-31-preset-max.md`。不採用があれば `docs/design/tried-not-kept.md`。
 
 - [ ] **Step 1: VMAF NEG の BD を出すスクリプト**（scratchpad。avmdec で y4m に戻し、ffmpeg `libvmaf=model=version=vmaf_v0.6.1neg` で 4 点）。
-- [ ] **Step 2: AV1 の最も遅い設定**（libaom cpu-used 0、SVT-AV1 preset 0）を、アニメ 5 本（AM 30 s、Dragon Maid、AIR、chika 30 s、Angel Beats 40 s）と実写 3 本（吉村、crowd_run、park_joy）の 120 フレームで符号化して保存（PSNR と VMAF）。
+- [ ] **Step 2: AV1 の最も遅い設定**（libaom cpu-used 0、SVT-AV1 preset 0）を、アニメ 5 本（anime B 30 s、anime D、anime A、anime E 30 s、anime F 40 s）と実写 3 本（live A、crowd_run、park_joy）の 120 フレームで符号化して保存（PSNR と VMAF）。
 - [ ] **Step 3: CelV2 の既定、`--preset max`、`--preset max --gop-trial 0`、`--preset max --deblock-search 0` を同じ素材と混在区間 600 フレームで**（アニメは `--tune animation`、実写は `--tune film`）。
 - [ ] **Step 4: 採否**: PSNR の BD が下がり VMAF NEG が悪化しない部分だけ `--preset max` に残す。速さ（秒/フレーム）を記録。
 - [ ] **Step 5: 記録を書いてコミット**

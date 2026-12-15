@@ -121,9 +121,9 @@ SVT-AV1 (Av1an does it there).
 
 ## Measured 2026-11-03 (feat/intra-rd 613f72c)
 
-AM 1080p 120 frames (one keyframe, so one chunk: `--workers auto` is the same 5.3 fps), `--qindex 130
+anime B 1080p 120 frames (one keyframe, so one chunk: `--workers auto` is the same 5.3 fps), `--qindex 130
 --refs 7 --keyint 240 --tune animation --workers 1`, RTX 5090 + Xeon 48 threads. Stage times from
-temporary timers in `code_minigop` (not committed); AIR OP and 吉村 have the same shares.
+temporary timers in `code_minigop` (not committed); anime A and live A have the same shares.
 
 | Stage (15 mini-GOPs) | Time | Share of 23 s | Each |
 |---|---|---|---|
@@ -147,7 +147,7 @@ temporary timers in `code_minigop` (not committed); AIR OP and 吉村 have the s
   the sums are exact integers, so doubles with AVX2 FMA (products below 2^24, sums below 2^53) give
   the same bytes.
 - Done the same day: the sums in doubles, 4x4 tiles of a row's samples in AVX2 registers. The same bytes
-  (four streams, 8 and 10 bits); `fit_wienerns` 2.53 -> 0.95 s, the encode AM 5.26 -> 5.43 fps, 吉村
+  (four streams, 8 and 10 bits); `fit_wienerns` 2.53 -> 0.95 s, the encode anime B 5.26 -> 5.43 fps, live A
   5.70 -> 5.81 fps. The 2.5 s was summed over the leaves' concurrent calls, so its wall share was
   below 11%. What is left of it is filling the samples (scalar).
 - **Item 1: deferred (2026-11-03).** About 7% at 1080p with one chunk, the same bytes otherwise, for a
@@ -162,15 +162,15 @@ temporary timers in `code_minigop` (not committed); AIR OP and 吉村 have the s
   Vulkan 5090 1.21 s, B50 9.68 s a frame. On the B50 the frame time is about the engine's (7
   references) plus the CPU's 4.3 s, so the two barely overlap; moving the coarse search onto the
   sources ahead would hide up to that 4.3 s there (about 13%), and on the 5090 up to the engine's share.
-- **Item 3, first step (2026-11-03): the shadows are smaller than the memory model said.** AM 120 frames,
+- **Item 3, first step (2026-11-03): the shadows are smaller than the memory model said.** anime B 120 frames,
   peak private bytes, 1080p / 2160p (Lanczos upscale): parallel B frames 2.90 / 8.18 GiB (the model
   4.63 / 13.8), without them 1.90 / 5.06 (the model 1.87 / 4.98), with the GOP trial too 2.92 / 8.47
   (the model 8.35 / 26.0, but the trial may not have run much on this clip). Three shadows cost about
   1.0 / 3.1 GiB, 0.34 / 1.04 GiB each. The parallel-B term is now 1.14 + 0.85 Mpx, so a machine with
   little RAM keeps parallel B frames longer; sharing buffers between states is not needed for now.
-- **Item 5, measured (2026-11-03, after the Wiener fit change):** `end_frame` 4.3 s summed over AM's 120
+- **Item 5, measured (2026-11-03, after the Wiener fit change):** `end_frame` 4.3 s summed over anime B's 120
   frames (36 ms a frame; the leaves' run at once): deblocking 0.08 s, CDEF 1.06 s, CCSO 1.06 s, loop
-  restoration 1.85 s (the fit 0.95 s of it), the rest 0.04 s; 吉村 the same. About 3% of the wall time
+  restoration 1.85 s (the fit 0.95 s of it), the rest 0.04 s; live A the same. About 3% of the wall time
   each: left as it is.
 - **Where this leaves the review:** item 2 is the one speed item with a large measured wait (16K, slow
   GPUs); item 4 waits on it; items 1, 3 and 5 are done or set aside above.

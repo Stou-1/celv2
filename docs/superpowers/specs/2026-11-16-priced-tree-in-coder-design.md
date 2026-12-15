@@ -54,7 +54,7 @@ What it needs in the code (about a week):
 - **A setting**: kind `p` of `--alt` now means this form in the product build; the gate build keeps the file
   form under `X_MVS_IN` for comparison.
 
-**The same bytes**: with `p` off, `trial_64()` and the pass are today's: md5 on S1's first 33 frames, g_air,
+**The same bytes**: with `p` off, `trial_64()` and the pass are today's: md5 on S1's first 33 frames, g_aa,
 g_yo against the commit before; `scripts\test.ps1`. With it on, everything new runs in coding order on values
 that do not depend on the path: the same bytes for `--workers` 1, 2 and auto and for `CELV2_RD_SHARE` 0 and 8
 (checked on S1 and two sources), and avmdec and dav2d equal to `--recon` on 8 sources x 4 points.
@@ -76,7 +76,7 @@ other kinds kept by then, on both sides).
 | Mechanism | S1: the alternative offered and taken on shares within a third of the gate's (29% and 5.4%); a much smaller taken share says the recorder or the grid is wrong before any BD run |
 | Gate | YUV mean -0.95% or better (the file form's -1.256% less 0.3), no source over +0.3%, SSIMULACRA2 mean no worse than 0% |
 | Against the file form on the same build | reported per source; the product form is expected level or better |
-| Final, 120 frames | YUV mean -1%, the rest of the plan's common bar; Dragon Maid's SSIMULACRA2 at 120 frames by the plan's rule |
+| Final, 120 frames | YUV mean -1%, the rest of the plan's common bar; anime D's SSIMULACRA2 at 120 frames by the plan's rule |
 | Speed | S1 CPU a frame and fps, 3 rounds, reported. It will be more than the gate's +57%: every inter 64x64 is coded once more, and the second run moves to the coder's thread |
 
 Two cells swept at the gate, both a switch in the gate build:

@@ -60,9 +60,9 @@
 | Variant | YUV | Y (worst) |
 |---|---|---|
 | All of the design (partition, intra flags, inter with MV differences) | +0.04% | +0.57% (cr +1.67%) |
-| The same, block bits 6 | +0.49% | +0.61% (air +1.83%) |
+| The same, block bits 6 | +0.49% | +0.61% (aa +1.83%) |
 | Partition only | -0.40% | -0.26% (pa +0.02%) |
-| Inter only (with MV differences) | +0.14% | +0.51% (air +1.58%) |
+| Inter only (with MV differences) | +0.14% | +0.51% (aa +1.58%) |
 | Partition and inter, no MV difference bits | -0.70% | -0.43% (ab +0.30%) |
 | The same with the intra flags | -0.61% | -0.35% (ab +0.34%) |
 | The same as the row before last, block bits 16 | -0.48% | -0.04% (cr +0.84%) |
@@ -70,19 +70,19 @@
 | ... bit weight 0.03 (**kept**) | -0.98% | -0.36% (ck +0.59%) |
 
 Partial runs (stopped once clearly behind): MV bits at half weight, 4 sources -0.56 / -0.16% (ck Y +0.90%); MV
-against the parent and the squares left and above, 3 sources -0.74 / -0.28% (air Y +0.94%); block bits 9, 4
+against the parent and the squares left and above, 3 sources -0.74 / -0.28% (aa Y +0.94%); block bits 9, 4
 sources -0.11 / -0.03%; bit weight 0.035, 4 sources -0.98 / -0.17% (ck Y +1.42%).
 
 What was kept: partition, the inter blocks' flags, reference, NEARMV / NEWMV and NEW_NEWMV from the CDFs, no MV
 difference bits, intra blocks on the constants, bit weight 0.03.
 
 - 120 frames (m4's settings, 8 sources): YUV -1.04%, Y -0.40% (worst pa +0.38%), XPSNR -0.67%,
-  SSIMULACRA2 -1.68% (every source better). YUV per source: air -0.28, md -1.36, am -1.57, ck -0.70, ab -1.32,
+  SSIMULACRA2 -1.68% (every source better). YUV per source: aa -0.28, md -1.36, am -1.57, ck -0.70, ab -1.32,
   yo -2.66, cr -0.58, pa +0.12%.
 - Speed (speed_ab.ps1's way, the base and this build alternating, another session's encodes on the machine):
   S1 6 rounds, the order alternating, load 72%: CPU a frame 1824 -> 1822 ms (-0.1%), fps 12.51 -> 12.49 (-0.2%).
   A first run under 87% load, 3 rounds: S1 CPU +0.8%, fps -5.4% (old 8.8-10.0 fps, new 8.7-9.1: the load moved
-  more than the change); S2 AIR CPU -0.4%, fps +7.0%; 吉村 CPU +0.4%, fps +4.0%. All 9 S1 rounds pooled: CPU +0.3%,
+  more than the change); S2 anime A CPU -0.4%, fps +7.0%; live A CPU +0.4%, fps +4.0%. All 9 S1 rounds pooled: CPU +0.3%,
   fps -0.1% (medians).
 
 ## Fix: 8x4 / 4x8 priced as the writer codes them (2026-11-12, after a9d5670)
@@ -111,11 +111,11 @@ Bit weight 0.03 and compound bias 20 stay.
 
 120 frames (m4's settings, 8 sources) against a9d5670's streams (817a46e's si run, md5 equal on ab q130 and pa q160):
 YUV -0.08%, Y -0.10% (worst md +0.00%), XPSNR +0.01%, SSIMULACRA2 +0.29% (cubic; piecewise linear +0.21%, ck +2.42 /
-+1.11% the worst). YUV / Y / SSIMULACRA2 per source: air -0.10 / -0.05 / +0.05, md +0.19 / +0.00 / +0.48, am -0.17 /
++1.11% the worst). YUV / Y / SSIMULACRA2 per source: aa -0.10 / -0.05 / +0.05, md +0.19 / +0.00 / +0.48, am -0.17 /
 -0.11 / -0.39, ck -0.28 / -0.34 / +2.42, ab -0.08 / -0.11 / -0.37, yo -0.09 / -0.01 / -0.24, cr -0.13 / -0.09 / -0.03,
 pa -0.02 / -0.06 / +0.38%. Low / high half of the rate range (piecewise linear): YUV -0.09 / -0.05%, Y -0.09 / -0.07%.
 A small gain on PSNR, within the noise of one run, and a small loss on SSIMULACRA2 (ck); kept as the correct price.
 - Speed (speed_ab.ps1's measurement, the order alternating, a quiet machine: no other encoder running): S1 6 rounds
   against a9d5670, CPU a frame 1819 -> 1828 ms (+0.5%), fps 12.61 -> 12.61 (+0.0%) (medians).
-- a9d5670 against 27dfe00 again on the quiet machine, 4 rounds each, medians: S1 CPU +0.2%, fps -0.6%; S2 AIR CPU
-  +0.6%, fps -1.2%; 吉村 CPU -0.2%, fps -0.3%.
+- a9d5670 against 27dfe00 again on the quiet machine, 4 rounds each, medians: S1 CPU +0.2%, fps -0.6%; S2 anime A CPU
+  +0.6%, fps -1.2%; live A CPU -0.2%, fps -0.3%.

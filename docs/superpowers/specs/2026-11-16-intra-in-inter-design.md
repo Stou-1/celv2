@@ -5,19 +5,19 @@
 ## What is known (measured)
 
 - avmenc codes intra where CelV2 does not try it. Taking avmenc's choice on those leaves (diagnosis B, class i)
-  is worth 5.94 points of Dragon Maid's 25.6 and 4.14 of Angel Beats' 23.4 (YUV, level 1, avmenc's partitions).
-  On Dragon Maid at q100 class i is 43% of the area.
+  is worth 5.94 points of anime D's 25.6 and 4.14 of anime F' 23.4 (YUV, level 1, avmenc's partitions).
+  On anime D at q100 class i is 43% of the area.
 - Adding 64x64, 64x32 and 32x64 intra to inter frames' trials (`X_G11`, the oracle build) moves 92% of that area
   to class s: the mode is now a trial and loses on the pass's price. Product gate, 33 frames, 8 sources
-  (celv2-bench\gates16\bd_g11.txt): PSNR-YUV -0.115% (Dragon Maid -0.42%, Angel Beats -1.29%), SSIMULACRA2
-  -0.458% (Dragon Maid -4.01%).
+  (celv2-bench\gates16\bd_g11.txt): PSNR-YUV -0.115% (anime D -0.42%, anime F -1.29%), SSIMULACRA2
+  -0.458% (anime D -4.01%).
 - Why it loses, on the leaves that went from i to s (the main session's count from the `X_G11` dumps, the J of
   avmenc's choice less the pass's, a leaf):
 
   | | Leaves | Distortion | Residual bits | Side bits |
   |---|---|---|---|---|
-  | Dragon Maid, 64 | 18,995 | 17% | 24% | **58%** |
-  | Angel Beats, 64 | 7,407 | 14% | 5% | **80%** |
+  | anime D, 64 | 18,995 | 17% | 24% | **58%** |
+  | anime F, 64 | 7,407 | 14% | 5% | **80%** |
 
   No leaf under 64 moved: `X_G11` adds the 64 sizes only, and under 64 an inter frame scores one intra mode (the
   engine's).
@@ -33,8 +33,8 @@ That charge is not a price of symbols. tried-not-kept says what it stands for: t
 pays for the difference. Three results fit that reading:
 
 - the real flags from the CDFs in its place were slightly worse (2026-11-12: -0.61% against -0.70% YUV);
-- 16 and 48 are no better than 32 (2026-11-02 and 2026-11-12; 16 costs AM +1.24%);
-- a 128 intra block judged from source edges lost +9 to +30% on Dragon Maid (2026-11-04).
+- 16 and 48 are no better than 32 (2026-11-02 and 2026-11-12; 16 costs anime B +1.24%);
+- a 128 intra block judged from source edges lost +9 to +30% on anime D (2026-11-04).
 
 A constant cannot be right in both places: where the neighbours reconstruct well (flat anime, where avmenc takes
 64 intra) 32 bits is far too much, and where they do not it is what keeps intra out. The fix is to stop
@@ -52,7 +52,7 @@ plan's small-item line, YUV -0.3% with SSIMULACRA2 no worse than 0%. It is also 
 measured on, if it passes.
 
 **Result, 2026-11-16 (the main session, 6d6552b, celv2-bench\gates16\bd_rdintra.txt): failed.** PSNR-YUV
--0.159% (yo +0.54%), PSNR-Y -0.241%, SSIMULACRA2 +0.172% (Dragon Maid +3.02%). `--rd-intra` stays in `--preset
+-0.159% (yo +0.54%), PSNR-Y -0.241%, SSIMULACRA2 +0.172% (anime D +3.02%). `--rd-intra` stays in `--preset
 max` only, and parts 1 and 2 are measured on the default without it.
 
 ### Part 1: 64 intra in inter frames as a setting, the charge swept (2-3 days)
@@ -100,7 +100,7 @@ With the plan's other rows:
 ## The same bytes when off
 
 `--rd-intra`, `--intra64-inter` and the alternative are each a setting; with none set the pass and the coder
-take today's paths. Check: md5 on S1's first 33 frames, g_air, g_yo, with the settings unset, against the commit
+take today's paths. Check: md5 on S1's first 33 frames, g_aa, g_yo, with the settings unset, against the commit
 before; `scripts\test.ps1`; a test that a frame with an alternative decodes equal to `--recon` (avmdec and
 dav2d) and that the alternative is taken on a flat clip and not taken on a textured one.
 
@@ -111,10 +111,10 @@ dav2d) and that the alternative is taken on a flat clip and not taken on a textu
 | Part | Gate (33 frames) | Final (120 frames) | On a miss |
 |---|---|---|---|
 | 0 | YUV -0.3%, SSIMULACRA2 no worse than 0% | the same | stays in `--preset max` only; a row in tried-not-kept |
-| 1 | the best cell: Dragon Maid -1% and Angel Beats -1.5%; no source's PSNR-Y over +1%; SSIMULACRA2 no worse than `X_G11`'s -0.46% | YUV mean -0.3% | not committed as a default; its trials stay for part 2 |
-| 2 | against part 1's best cell (or the default, if part 1 missed): Dragon Maid -2% and Angel Beats -1.5%, the mean -0.5% | YUV mean -0.5%, the rest of the common bar | closed with its numbers; row 9 is then closed with it |
+| 1 | the best cell: anime D -1% and anime F -1.5%; no source's PSNR-Y over +1%; SSIMULACRA2 no worse than `X_G11`'s -0.46% | YUV mean -0.3% | not committed as a default; its trials stay for part 2 |
+| 2 | against part 1's best cell (or the default, if part 1 missed): anime D -2% and anime F -1.5%, the mean -0.5% | YUV mean -0.5%, the rest of the common bar | closed with its numbers; row 9 is then closed with it |
 
-Mechanism check for part 2, before the BD runs: diagnosis B's build on Dragon Maid, level 1 with the dump: of
+Mechanism check for part 2, before the BD runs: diagnosis B's build on anime D, level 1 with the dump: of
 the leaves that are class s under `X_G11` with avmenc's choice intra, half or more take the alternative.
 
 Speed is measured and reported, not judged. Part 0 was about 60% slower when last measured; part 2 codes one

@@ -9,12 +9,12 @@ values and near-match IntraBC for captures like Flash are not decided yet.
 
 ## Why
 
-- Flash (Cirno, 1440x1080, avmenc cpu-used 6, docs/reports/2026-11-03-flash-cirno.md): palette +
+- Flash (Flash clip, 1440x1080, avmenc cpu-used 6, docs/reports/2026-11-03-flash-clip.md): palette +
   IntraBC -13.4% over 30 frames; over a stretch with scene changes palette alone -12 to -16%, IntraBC
   alone -22%, both -22 to -30%.
-- AM demo (a visual novel full of UI and text): leave-one-out IntraBC +1.74%, palette +0.41% when off.
+- anime B demo (a visual novel full of UI and text): leave-one-out IntraBC +1.74%, palette +0.41% when off.
 - Regular anime: within +-0.3% (docs/design/tried-not-kept.md, 2026-10-30): hence a per-frame gate.
-- Dragon Maid's halftone scenes trail x264 by 3-7 dB (docs/superpowers/specs/2026-11-04-halftone-analysis-design.md);
+- anime D's halftone scenes trail x264 by 3-7 dB (docs/superpowers/specs/2026-11-04-halftone-analysis-design.md);
   repeating dots are what IntraBC copies.
 
 ## AV2's tools (AVM v1.0.0 decoder)
@@ -80,7 +80,7 @@ The repeat share does not open it: Flash's values overlap the regular sources'.
 
 ## Stage B1: CPU, copies along a halftone's period (only if)
 
-**When:** after stage A, Dragon Maid's halftone frames (33, 55, 77, 100) have not improved, or the
+**When:** after stage A, anime D's halftone frames (33, 55, 77, 100) have not improved, or the
 halftone diagnosis lands on its branch 4. A diagnostic count over those scenes is then made: the share of
 16x16 blocks with no exact hash match but a copy at an integer multiple of the local period vector
 better than the chosen prediction by 20% or more in SATD. B1 goes in when that share is 10% or more of
@@ -100,12 +100,12 @@ frames; estimate, not measured). Period candidates are about a thousandth of tha
 a frame, within a few percent.
 
 **As built (0d9d6cf):** up to 3 copies a block, in the coder only, with a 128-bit charge (kNearCopyCharge)
-for the chroma its luma cost leaves out. Dragon Maid's halftone frames did not change.
+for the chroma its luma cost leaves out. anime D's halftone frames did not change.
 
 ## Stage B1 in the RD pass: the copy has a way back
 
 **Why.** These frames need the RD pass to choose the copy: with it they gained +0.34 to +1.01 dB at q160
-and Dragon Maid 120 frames -0.48%, but Angel Beats lost +46.68% (x1), +17.74% (x1.5), +1.10% (x2.5). Two
+and anime D 120 frames -0.48%, but anime F lost +46.68% (x1), +17.74% (x1.5), +1.10% (x2.5). Two
 causes are named in the report: the pass scores a copy of the source, which flatters a copy of what will
 be reconstructed; and a block given to a copy the coder declines stays an intra DC. The second is a
 structural fault, and the simpler to remove.
@@ -116,7 +116,7 @@ structural fault, and the simpler to remove.
 - The coder scores the copy on the reconstruction as now. If it declines, it codes the kept choice, not
   an intra DC.
 - Logged per frame: copies chosen by the pass, and declined by the coder.
-- Measured at weights x1, x1.5, x2.5 on Angel Beats, Dragon Maid 120 frames and Flash.
+- Measured at weights x1, x1.5, x2.5 on anime F, anime D 120 frames and Flash.
 
 **Step 2, only if step 1 misses the goals:** the pass's cost of a near copy adds the noise of the area it
 copies: kCopyNoise x the quantizer's step squared / 12 per sample, kCopyNoise starting at 1, in place of
@@ -127,9 +127,9 @@ step 1 or 2 is kept, it also opens inter frames with 40% or more periodic 16x16s
 about 50-70%, and the 120 frames' mean is about 11%. In inter frames the copies stay local IntraBC.
 
 **Kept if, under `auto`:**
-- Dragon Maid's frames 33, 55, 77, 100 gain 0.2 dB or more at q130 and q160, on at least three of the four;
-- Dragon Maid 120 frames -0.3% or better;
-- Angel Beats no worse than the coder-only -7.78% by more than 0.2 points, Flash likewise against -3.81%;
+- anime D's frames 33, 55, 77, 100 gain 0.2 dB or more at q130 and q160, on at least three of the four;
+- anime D 120 frames -0.3% or better;
+- anime F no worse than the coder-only -7.78% by more than 0.2 points, Flash likewise against -3.81%;
 - the regular sources within +0.2%.
 
 If neither step meets this, B1 stays in the coder and stage B2 does not open: B2 finds more copies, which
@@ -154,7 +154,7 @@ Its own spec.
     speed ledger. These sources' gate stays shut, so this is the gate's own cost. Sources where it opens
     (Flash read 1.12-1.18x, under load) report their slowdown beside their gain, and are not held to
     the 3%.
-  - **The periodic threshold 0.4:** it rests on one frame (Angel Beats 0.617; the next highest 0.291). On
+  - **The periodic threshold 0.4:** it rests on one frame (anime F 0.617; the next highest 0.291). On
     the four 600-frame sources (S1 and S2's three), with every key frame's share logged, each stays
     within +0.2%. The stretches with scene cuts are what give it more key frames.
 - A `--tune screen` (for Flash-like captures) and the GUI setting: after the measurements.
@@ -163,16 +163,16 @@ Its own spec.
 
 - **Where it should gain:**
   - Flash: the 60-second stretch, the report's 30 frames and 240 frames;
-  - AM demo;
-  - Dragon Maid (the halftone scenes).
-- **Where it must not lose:** AIR OP, chika, Angel Beats, 吉村, the cut-heavy AM 600 frames.
+  - anime B demo;
+  - anime D (the halftone scenes).
+- **Where it must not lose:** anime A, anime E, anime F, live A, the cut-heavy anime B 600 frames.
 - **Settings:** `--refs 7`, qindex 100 / 130 / 160 / 190; `--screen` 0, auto, 1.
 - **Measures:** BD-rate by global-MSE PSNR (these tools code the same picture in fewer bits),
   SSIMULACRA2 reported; the gate's per-frame decisions logged, its thresholds tuned on them.
 - **Goals:**
   - Flash -10% or better (avmenc: -13.4%);
-  - AM demo -1% or better;
-  - Dragon Maid's frames 33, 55, 77, 100 higher in PSNR (B1 measured on them separately);
+  - anime B demo -1% or better;
+  - anime D's frames 33, 55, 77, 100 higher in PSNR (B1 measured on them separately);
   - `--screen auto` on the regular sources within +0.2% and within 3% of the speed, the condition for
     auto becoming the default.
 - **Speed** (the 3% bound above, and B1's few percent): a slowdown beyond it does not by itself drop the feature: the implementing session profiles the

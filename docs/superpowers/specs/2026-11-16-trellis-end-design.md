@@ -6,7 +6,7 @@ product item (track 2: it touches the coder's quantizer only). It follows docs/r
 ## What is known (measured, that report)
 
 - On avmenc's own coefficients the product's quantizer costs 3.5 to 15% of the stream more than avmenc's at
-  the same error (the static gap; a third of the levels' gap in the mean, 64% on Angel Beats).
+  the same error (the static gap; a third of the levels' gap in the mean, 64% on anime F).
 - Nearly all of it is luma TCQ, and the leading kind is "CelV2's end of block past avmenc's": 16.6% of the
   coded area, 1.52 times avmenc's nonzero levels at 0.70 of its error, 12 to 45% of G (mean 24%). "The same
   end, other levels" is second (3 to 14%).
@@ -70,7 +70,7 @@ the mean and E3 runs as well.
 damped forms (the factors' square roots; depth 4 and 5 only). L4 with each against L4, six sources, four q:
 72 x 3 encodes.
 
-Bar to build: the mean of six at -1.5% YUV or better with no source over +0.5%, and Angel Beats -3% or better
+Bar to build: the mean of six at -1.5% YUV or better with no source over +0.5%, and anime F -3% or better
 (its static gap is 64% of a 19% G). Q0c's uniform x1.41 is the line to beat on every source.
 
 The same files run once at d = 0 (the key frame exact; follow-up 1's weight run) to show the part that needs a
@@ -99,7 +99,7 @@ In the shadow, on avmenc's coefficients, at E1's best factors:
 - With `--pyramid` off or a GOP of one layer the table has nothing to act on: the bytes are today's.
 
 Gate (33 frames, 8 sources, against the default before it): YUV mean -0.8% or better, no source's PSNR-Y over
-+1%, SSIMULACRA2 mean no worse than 0% (Dragon Maid at 120 frames if the verdict turns on it). Final (120
++1%, SSIMULACRA2 mean no worse than 0% (anime D at 120 frames if the verdict turns on it). Final (120
 frames): YUV mean -1%, the rest of the plan's common bar. Fewer levels in the frames nobody keeps for long is
 where a PSNR gain can cost the eye, so SSIMULACRA2 and the low half of the rate range are read per source
 before it is kept.

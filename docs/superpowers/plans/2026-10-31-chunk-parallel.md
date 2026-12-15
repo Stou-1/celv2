@@ -145,7 +145,7 @@
 **Interfaces:**
 - Produces: `--workers auto`。`EncodeSettings.Workers`（`int`、0 = 自動、既定 0）。詳細設定「速度・処理」に「場面ごとの並列」（自動 / 1 / 2 / 4、名前 `workers`）。`EncodeArgs` は 0 なら `--workers auto`、ほかは数。
 
-- [ ] **Step 1: 計測（空いた機械で）:** 1 本の変換の CPU 使用率と GPU 使用率（FHD、4K、既定と `--preset max`）。続けて `--workers` 1 / 2 / 3 / 4 の速さを、場面の多い FHD 600 フレーム（AM、Angel Beats の混在区間）と 4K 120 フレームで。結果から `auto` の規則（解像度ごとの数）を決めて ledger に書く。
+- [ ] **Step 1: 計測（空いた機械で）:** 1 本の変換の CPU 使用率と GPU 使用率（FHD、4K、既定と `--preset max`）。続けて `--workers` 1 / 2 / 3 / 4 の速さを、場面の多い FHD 600 フレーム（anime B、anime F の混在区間）と 4K 120 フレームで。結果から `auto` の規則（解像度ごとの数）を決めて ledger に書く。
 - [ ] **Step 2: 失敗するテストを書く**: `--workers auto` が受け付けられ、`--workers 1` と同じバイト列（サイズ指定なし）。`CELV2_TEST_PIPELINE_LIMIT=1` のとき `--workers 4` が 1 本に減り、stderr に `--workers` の警告、出力は同じ。GUI: `Workers` 0 → `--workers auto`、2 → `--workers 2`、詳細設定の往復、古いプリセットで 0。
 - [ ] **Step 3:** 実装する（`Pipeline` を作れなければ、作れた数で続けて警告を 1 行。`CELV2_TEST_PIPELINE_LIMIT` はテスト用で、`CELV2_TEST_TRIAL_FAIL` と同じ書き方）。README の「速度・処理」に 1 行（場面の少ない動画は速くならないことも）。
 - [ ] **Step 4:** `ctest -j 8`（GUI のテストも含む）。Expected: 全部 PASS。
@@ -160,7 +160,7 @@
 
 - [ ] **Step 1: 計測:** 1 本の変換のピークのメモリ（FHD / 4K、既定 / `--preset max`）と、ワーカーを 1 本足したときの増分。ledger に書く。
 - [ ] **Step 2: 失敗するテストを書く**: `installed_memory_bytes()` が 0 でない、`CELV2_TEST_TOTAL_RAM_MB=1024` で 1 GiB。`CELV2_TEST_TOTAL_RAM_MB` を小さくした（ワーカー 2 本分に届かない値）状態で `--workers 4` が 1 本に減り、stderr に `--memory-limit` の警告、出力は `--workers 1` と同じ。`--memory-limit 0` と `--memory-limit x` が理由つきで拒否される。
-- [ ] **Step 3:** 実装する。上限に収める順番（ピークのメモリは B フレームの並列処理の `Encoder` の写しが大半: 2026-10-31、AM 120 フレーム、
+- [ ] **Step 3:** 実装する。上限に収める順番（ピークのメモリは B フレームの並列処理の `Encoder` の写しが大半: 2026-10-31、anime B 120 フレーム、
   FHD 4.6 → 1.9 GiB、FHD max 8.3 → 3.0、4K 13.8 → 5.0、4K max 26.0 → 9.2 GiB を `--parallel-b 0` で。出力は同じ）:
   1. ワーカーを減らす。2. `--parallel-b` を自動で切る（同じバイト列、警告 1 行）。3. GOP の試しの `Pipeline` を作らない（出力が変わる、警告 1 行）。
   4. それでも超えるなら警告を 1 行出して続ける。`--parallel-b` や `--gop-trial` を明示したときは、そのまま（警告だけ）。

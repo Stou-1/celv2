@@ -53,7 +53,7 @@ Each entry is a rule the next unit's declaration must respect. States: 有効 (i
 - 状態: 有効
 
 ## C-0012  2026-11-25  ユニット w4v1  コミット 3662764
-- 事実: With the last kept leaf 42 frames back, upstream dav2d misdecoded air 120f q100/q130 frame 97 while avmdec was right; keeping a leaf at least every 31 frames (AVM's MAX_FRAME_DISTANCE) made both match (celv2-bench\w4v1\try1).
+- 事実: With the last kept leaf 42 frames back, upstream dav2d misdecoded aa 120f q100/q130 frame 97 while avmdec was right; keeping a leaf at least every 31 frames (AVM's MAX_FRAME_DISTANCE) made both match (celv2-bench\w4v1\try1).
 - 制約: No reference may sit more than 31 frames (display order) from the frame that uses it, until dav2d's cause is known.
 - 反映先: 宣言票、G2
 - 状態: 有効
@@ -65,7 +65,7 @@ Each entry is a rule the next unit's declaration must respect. States: 有効 (i
 - 状態: 有効
 
 ## C-0014  2026-11-25  ユニット t51 (T3t gates)  コミット 28ee6ed
-- 事実: G-q (dl <= 12624979, mvv <= 0), refit at J lost 0.0239% mean / ck 0.0565% (celv2-bench\t3fit\t3fit.txt), gave at 33f against T1's default YUV +0.058% mean, SS2 +0.194%, air +0.320%, am +0.271% (celv2-bench\gates\report33_gq.txt), CPU at q130 -16.4%. The first-order J lost understated the YUV loss about 2.4 times on the mean, and did not rank the sources (the fit's worst, ck, came out -0.099; air, worst here, was not flagged); SS2 moved more than YUV (yo SS2 +0.513 at YUV -0.064).
+- 事実: G-q (dl <= 12624979, mvv <= 0), refit at J lost 0.0239% mean / ck 0.0565% (celv2-bench\t3fit\t3fit.txt), gave at 33f against T1's default YUV +0.058% mean, SS2 +0.194%, aa +0.320%, am +0.271% (celv2-bench\gates\report33_gq.txt), CPU at q130 -16.4%. The first-order J lost understated the YUV loss about 2.4 times on the mean, and did not rank the sources (the fit's worst, ck, came out -0.099; aa, worst here, was not flagged); SS2 moved more than YUV (yo SS2 +0.513 at YUV -0.064).
 - 制約: A gate or pruning rule fit on the observer's J lost is not taken as no-loss from its J budget; its BD cell decides. A new fit sizes its budget with the ratio seen here (BD YUV about 2.4 times J lost on the mean; per source no guide) and reads SSIMULACRA2 per source.
 - 反映先: 宣言票、計画書 T3
 - 状態: 有効
@@ -89,7 +89,7 @@ Each entry is a rule the next unit's declaration must respect. States: 有効 (i
 - 状態: 有効
 
 ## C-0018  2026-11-28  ユーザー裁定（t87 near-opfl default）  コミット 0a6ca11, fe0f0b9 (merge f36411e)
-- 事実: C1b cell C (`--near-opfl 1` = `--opfl` + the C1b offer, residual form) at 120f against 01e2d6d: yo -0.979, cr -2.825, pa -1.738 PSNR-YUV (live mean -1.847, SS2 -1.264); with the tune on anime the mean of 8 is -0.850 but air is +0.385 (Y +0.407, SS2 +1.464), over the +0.3 per-source limit, so the common gate fails (plan 65271e6). Offered 「1. アニメ以外で既定オンにする（v0.4.0 に入れる）／2. --tune film にだけ／3. オプションのまま」, the user chose 「1」.
+- 事実: C1b cell C (`--near-opfl 1` = `--opfl` + the C1b offer, residual form) at 120f against 01e2d6d: yo -0.979, cr -2.825, pa -1.738 PSNR-YUV (live mean -1.847, SS2 -1.264); with the tune on anime the mean of 8 is -0.850 but aa is +0.385 (Y +0.407, SS2 +1.464), over the +0.3 per-source limit, so the common gate fails (plan 65271e6). Offered 「1. アニメ以外で既定オンにする（v0.4.0 に入れる）／2. --tune film にだけ／3. オプションのまま」, the user chose 「1」.
 - 制約: 例外（ユーザー裁定, 2026-11-28）: the plan's rule against per-class switches (8bbba2a, 9176744, d546ecf, 65271e6) is waived for this unit only. Unless `--near-opfl` is given, it is 1 when `--tune` is not animation and `--preset` is not fast, else 0; an explicit `--near-opfl 0|1` wins. `--tune animation` and `--preset fast` keep ddc8623's bytes. `--tune film` / `--tune still` take it unmeasured. Cell D stays off the default. This is no precedent: any other unit, and any later change to this switch, goes through the common gate without a class switch unless the user rules again.
 - 反映先: src/main.cpp (default rule), settings line, README, docs/reports/2026-11-29-v0.4.0-notes-draft.md
 - 状態: 例外

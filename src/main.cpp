@@ -68,7 +68,7 @@
 //   --gop-change S: a mini-GOP ends at a frame whose share of 16x16 blocks changed from the frame
 //   before (by average or high-frequency energy) passes S, 4 frames at least after the last one, that
 //   frame its anchor (0..1; 0 off, the default: at 0.9, 120 frames 1080p q100-190 against 0,
-//   SSIMULACRA2 / PSNR-Y, Angel Beats -5.7 / +2.6%, Dragon Maid +2.7 / +0.2%, 8 other sources the same
+//   SSIMULACRA2 / PSNR-Y, anime F -5.7 / +2.6%, anime D +2.7 / +0.2%, 8 other sources the same
 //   bytes; halftone analysis spec, branch 1; docs/reports/2026-11-04-halftone-gop.md).
 //   --psy-rd S: psychovisual RD strength (0 off, the default; 2 at most): the RD pass's and the coder's
 //   luma decisions also cost the AC energy a candidate loses or adds against the source, weighted per
@@ -81,16 +81,16 @@
 //   a 16x16 importance map of the source luma (variance, edges, halftone, darkness), on every coded
 //   frame, added to --deltaq's (docs/superpowers/specs/2026-11-04-perceptual-aq-design.md). 120 frames
 //   1080p q100-190, 8 sources, BD-rate SSIMULACRA2 / XPSNR: 0.25 -0.86 / -0.91% (each source within
-//   +1%; park_joy -3.6 / -4.1%), 1 -1.6 / -3.4% but AIR +5.0 / +5.3%; 1.03-1.14x the time
+//   +1%; park_joy -3.6 / -4.1%), 1 -1.6 / -3.4% but anime A +5.0 / +5.3%; 1.03-1.14x the time
 //   (docs/reports/2026-11-04-perceptual-aq.md).
 //   --tplq 0|1|2|3: the qindex of keyframes (1), of keyframes and anchors (2, the mids then between
 //   the anchor's and --bq's by level) or of anchors only (3, the default; keyframes and mids as
 //   without) from TPL instead of the offsets and still-share boosts: quantizer step = the B frames'
 //   (--bq) * r0^0.7, r0 = the frame's own share of its weight in the model of the mini-GOP after it
 //   (libaom's constant-q GOPs take r0^0.5). 120 frames 1080p q100-190 against 0, global PSNR-Y
-//   (2026-11-02, 5-level motion search): 3: Dragon Maid -4.0%, Angel Beats -2.6%, chika -2.1%,
-//   蜷画搗 -1.5%, AM -0.4%, park_joy -0.3%, AIR -0.1%, crowd_run +0.3% (-1.3% on average);
-//   2: -1.1% on average, Angel Beats +1.7%; 1: Angel Beats +3.2% (its scene-cut keyframes).
+//   (2026-11-02, 5-level motion search): 3: anime D -4.0%, anime F -2.6%, anime E -2.1%,
+//   live A -1.5%, anime B -0.4%, park_joy -0.3%, anime A -0.1%, crowd_run +0.3% (-1.3% on average);
+//   2: -1.1% on average, anime F +1.7%; 1: anime F +3.2% (its scene-cut keyframes).
 //   --deblock-delta D: deblocking strength offset (-16..15, steps of 8 qindex; default 2).
 //   --deblock-search 0|1: per frame, the offset in {-4, -2, 0, 2, 4} whose deblocked frame is nearest
 //   the source (default 1; 120 frames 1080p q100-190 on X_TL 1.4, 8 sources: PSNR-YUV -0.326%, SSIMULACRA2 -0.253%,
@@ -117,13 +117,13 @@
 //   --near-opfl 0|1: with --opfl (which it turns on), decided blocks offered NEAR_NEARMV with the optical-flow
 //       refinement, kept by the coder's J; NEW compound blocks coded in both forms (unit c1b cell C). Default 1, but 0
 //       under --tune animation and --preset fast (the user's ruling of 2026-11-28; docs/design/constraints.md); the
-//       command line wins. 120 frames 1080p q100-190 YUV: 吉村 -0.98%, crowd_run -2.83%, park_joy -1.74%; one anime
-//       source measured worse with it (AIR +0.39% under --tune animation). Under --skip-txfm 0 no block gets the offer.
+//       command line wins. 120 frames 1080p q100-190 YUV: live A -0.98%, crowd_run -2.83%, park_joy -1.74%; one anime
+//       source measured worse with it (anime A +0.39% under --tune animation). Under --skip-txfm 0 no block gets the offer.
 //   --interintra 0|1: inter-intra, a single-reference prediction blended with an intra one, per block
 //       (default 0).
 //   --cfl 0|1: chroma predicted from the reconstructed luma, scaling derived from the neighbours or
 //   signalled (default 1; live action with --cfl-rd, 120 frames 1080p q100-190 against 0, Y / YUV
-//   6:1:1: 吉村 +0.10 / -0.66%, crowd_run +0.04 / -0.13%, park_joy +0.03 / -0.09%).
+//   6:1:1: live A +0.10 / -0.66%, crowd_run +0.04 / -0.13%, park_joy +0.03 / -0.09%).
 //   --amvd 0|1: adaptive MVD, NEWMV differences from a short set of values (default 1).
 //   --tmv 0|1: temporal MVs, the references' motion projected into the MV candidates (default 0, 1 with
 //   --tune animation).
@@ -177,8 +177,8 @@
 //   line override them. animation takes 8-frame mini-GOPs where --bframes is not given (--bframes 7; 16 with --preset
 //   max; 2026-11-25), the others and no tune 16 where still. film: --deltaq 1 --grain 25 (not with --target-vmaf). animation: --gop-still 0.85
 //   --kq -8 --key-boost 64 --level-step-16 2 --deblock-delta 0 --tmv 1 --key-filter 1 --rd-zero 1. still: 16 frames throughout. 120 frames 1080p
-//   q100-190 against no tune: animation on six anime sources -0.13 to -13.5% (AM -2.2%, kaguya
-//   -13.5%, Dragon Maid -0.3%, AIR -0.8%, chika -0.8%, Angel Beats -0.1%); docs/design/2026-10-30-tunes.md.
+//   q100-190 against no tune: animation on six anime sources -0.13 to -13.5% (anime B -2.2%, anime C
+//   -13.5%, anime D -0.3%, anime A -0.8%, anime E -0.8%, anime F -0.1%); docs/design/2026-10-30-tunes.md.
 //   --tcq 0|1: trellis coded quantization of luma (default 1).
 //   --rd-pass 0|1: re-pick the decision engine's partitions and modes on the CPU by estimated
 //   rate and distortion (default 1; -10 to -18% BD-rate on 1080p clips, 25% slower at 1080p).
@@ -196,7 +196,7 @@
 //   auto; regular sources stay shut, at the speed of 0; sources that open it, such as Flash, run 1.12-1.18x slower;
 //   docs/superpowers/specs/2026-11-04-intrabc-palette-design.md).
 //   --intra64 0|1: intra frames also take 64x64, 64x32 and 32x64 intra blocks (default 1; one frame
-//   q100-190: AIR OP -12.3%, Dragon Maid -9.3%, AM -1.2%, Flash +1.3 / -1.3% BD-rate).
+//   q100-190: anime A -12.3%, anime D -9.3%, anime B -1.2%, Flash +1.3 / -1.3% BD-rate).
 //   --intra64-inter 0|1: inter frames too (default 0; docs/reports/2026-11-16-intra-in-inter.md).
 //   --intra64-alt M: in inter frames a 64x64's best 64-size intra choice is coded for real against the RD pass's tree
 //   where its estimate is within M times the tree's (default 2; 0 off, a0ab0c1's bytes; 120 frames 1080p q100-190
@@ -338,7 +338,7 @@ struct Args {
   double target_vmaf = 0;  // --target-vmaf (0: off)
   int grain = 0;  // --grain (0: off)
   // --paq (0: off). 0.25 by default: the one strength with no source past +1% (report), and the
-  // user's viewing on 2026-11-04 (吉村 better, AIR and Dragon Maid unchanged).
+  // user's viewing on 2026-11-04 (live A better, anime A and anime D unchanged).
   double paq = 0.25;
   double gop_change = 0;  // --gop-change (0: off)
   double psy_rd = 0;  // --psy-rd (0: off)
@@ -368,7 +368,7 @@ struct Args {
   bool opfl = false, refinemv = false, near_opfl = false;
   bool intra_txp = true;
   // --cfl-rd: 120 frames 1080p q100-190 against 0, Y / YUV 6:1:1: mean -0.02 / -0.84%, every
-  // source's YUV negative (吉村 -2.20%), Y within +0.17% (AIR).
+  // source's YUV negative (live A -2.20%), Y within +0.17% (anime A).
   bool cfl_rd = true;
   bool cfl = true;
   bool amvd = true;
@@ -742,10 +742,10 @@ Args parse(int argc, char** argv) {
   // Untuned as film since 2026-11-24 (plan 3043799; 120 frames 1080p q100-190 against 8-frame mini-GOPs, YUV 6:1:1:
   // yo -6.4%, crowd_run and park_joy the same bytes, never still enough for 16; untuned anime +0.2 to +0.4%: use --tune animation).
   if (a.tune != "still" && unset("--gop-still")) a.gop_still = a.tune == "animation" ? 0.85 : 0.7;
-  // animation keeps 8-frame mini-GOPs (120 frames Dragon Maid YUV -0.18%, the other anime the same bytes; 2026-11-25).
+  // animation keeps 8-frame mini-GOPs (120 frames anime D YUV -0.18%, the other anime the same bytes; 2026-11-25).
   if (a.tune == "animation" && a.preset != "max") a.short_gop = true;
   if (a.tune == "film" && unset("--deltaq")) a.deltaq = true;
-  // By viewing (吉村, crowd_run q150, docs/reports/2026-11-04-film-grain.md). --target-vmaf scores the
+  // By viewing (live A, crowd_run q150, docs/reports/2026-11-04-film-grain.md). --target-vmaf scores the
   // frames without the grain, so it would pay to code back what the denoising took out.
   if (a.tune == "film" && unset("--grain") && a.target_vmaf == 0) a.grain = 25;
   if (a.tune == "animation") {
@@ -754,26 +754,26 @@ Args parse(int argc, char** argv) {
     if (unset("--level-step-16")) a.level_step16 = 2;
     if (unset("--deblock-delta")) a.deblock_delta = 0;
     // Re-measured 2026-11-01 by global-MSE PSNR (refs 7, q100-190, against the tune without them):
-    // temporal MVs AIR 240 -3.93%, mixed AM 600 -2.59%, AM 60 -0.38%, Angel Beats -0.43%, Dragon
-    // Maid +0.06%, chika +0.63% (VMAF NEG -1.45%); the keyframe filter mixed AM 600 -1.69%, Angel
-    // Beats -0.55%, AIR 240 -0.07%, Dragon Maid +0.07%, AM 60 +0.14%, chika +0.15%. Live action
-    // (33 frames): temporal MVs +0.60%, so not by default. Both against the tune without them: AIR 240
-    // -4.06%, mixed AM 600 -4.30%, Angel Beats -0.98%, AM 60 -0.13%, Dragon Maid +0.12%, chika +0.59%
+    // temporal MVs anime A 240 -3.93%, mixed anime B 600 -2.59%, anime B 60 -0.38%, anime F -0.43%, anime D
+    // +0.06%, anime E +0.63% (VMAF NEG -1.45%); the keyframe filter mixed anime B 600 -1.69%, anime F
+    // -0.55%, anime A 240 -0.07%, anime D +0.07%, anime B 60 +0.14%, anime E +0.15%. Live action
+    // (33 frames): temporal MVs +0.60%, so not by default. Both against the tune without them: anime A 240
+    // -4.06%, mixed anime B 600 -4.30%, anime F -0.98%, anime B 60 -0.13%, anime D +0.12%, anime E +0.59%
     // (VMAF NEG -4.64 / -6.29 / -2.59 / -1.26 / +0.25 / -0.92%), 0.95-1.01x the speed.
     if (unset("--tmv")) a.tmv = true;
     if (unset("--key-filter")) a.key_filter = true;
-    // At the default --paq, 120 frames against --rd-zero 0, PSNR-Y / SSIMULACRA2 / XPSNR-Y mean -0.92 / -1.81 / -0.49%, AIR alone
+    // At the default --paq, 120 frames against --rd-zero 0, PSNR-Y / SSIMULACRA2 / XPSNR-Y mean -0.92 / -1.81 / -0.49%, anime A alone
     // over +1% (+1.04 / +0.61 / +1.25%); +0.5 to +1.0% CPU a frame. The user chose it by viewing, for anime only.
     if (unset("--rd-zero")) a.rd_zero = true;
   }
-  // MHCCP where CfL is off: with CfL (--tune animation) it took blocks CfL coded better (AIR OP +0.99%).
+  // MHCCP where CfL is off: with CfL (--tune animation) it took blocks CfL coded better (anime A +0.99%).
   // With CfL too under --tune animation (with --cfl-rd, 120 frames 1080p q100-190 against without, Y /
-  // YUV 6:1:1: AIR -0.05 / -0.44%, AM -0.24 / -0.49%, Angel Beats -0.08 / -0.17%, chika and Dragon Maid
-  // within 0.1%); not on live action (吉村 -0.11 / +0.52%).
+  // YUV 6:1:1: anime A -0.05 / -0.44%, anime B -0.24 / -0.49%, anime F -0.08 / -0.17%, anime E and anime D
+  // within 0.1%); not on live action (live A -0.11 / +0.52%).
   if (unset("--mhccp")) a.mhccp = !a.cfl || a.tune == "animation";
   // After the tune: its --gop-still gives way to the trial's wider one. By content (120 / 600 frames
   // 1080p q100-190, docs/design/2026-10-31-preset-max.md): the trial gains on anime (PSNR -1.9 to
-  // -2.4% on the mixed stretches) but loses on live action (蜷画搗 PSNR +1.1%, VMAF +2.4%; bits weighed
+  // -2.4% on the mixed stretches) but loses on live action (live A PSNR +1.1%, VMAF +2.4%; bits weighed
   // x4 PSNR -0.8% but VMAF +2.5%). The deblocking search and --rd-intra are the default for every tune since fa5d763.
   if (a.preset == "max") {
     const bool trial = a.tune != "film";
@@ -911,7 +911,7 @@ int main(int argc, char** argv) {
     if (a.tune == "animation") cfg.uv_bit_weight = 0.14;  // chroma's bit weight by content (core/quant.h's g_uv_bit_weight)
     // fast spends the alt trees' luma gain back from chroma (celv2-bench\fast2 uv2: every source's Y <= v0.3.0's at 120f).
     if (a.preset == "fast") cfg.uv_bit_weight = a.tune == "animation" ? 0.185 : 0.1;
-    // fast's RD share head (plan 95092cd, R8 ruling 2: air240 0.859 and yo 0.919 of share 6), the same bytes as 6 and 8;
+    // fast's RD share head (plan 95092cd, R8 ruling 2: aa240 0.859 and yo 0.919 of share 6), the same bytes as 6 and 8;
     // --device vulkan2 keeps its 0; CELV2_RD_SHARE wins.
     if (a.preset == "fast") cfg.rd_share = SeqConfig::kRdHead;
     cfg.real_trellis = a.real_trellis;
@@ -940,7 +940,7 @@ int main(int argc, char** argv) {
     int fif = std::getenv("CELV2_FIF") && *std::getenv("CELV2_FIF") ? std::atoi(std::getenv("CELV2_FIF")) : 1;
     if (!parallel_b || gop_trial || size_control || a.target_vmaf > 0) fif = 0;
     if (bframes < 2) fif = 0;  // no leaves to code beside the next mini-GOP: no second pipeline (the same bytes)
-    // Memory: GiB a worker takes (AM 120 frames 1080p / 2160p, --refs 7, peak private bytes; the copies
+    // Memory: GiB a worker takes (anime B 120 frames 1080p / 2160p, --refs 7, peak private bytes; the copies
     // of the encoder for parallel B frames and the GOP trial's second pipeline are most of it), each
     // further worker 0.5 GiB less (the process's own part). Decided before coding, so the same input
     // and settings give the same bytes. Parallel B frames without the trial measured again 2026-11-03
@@ -948,7 +948,7 @@ int main(int argc, char** argv) {
     // terms are from before (with it the clip measured 2.92 / 8.47 GiB, but it may not have tried much).
     const double mpx = static_cast<double>(cfg.width) * cfg.height / 1e6;
     // --ref-slots 16 (turns 15 for 7): 8 more reconstructions kept and 8 more frame buffers, 0.012 GiB a turn and Mpx
-    // (AM 1080p 49 frames, parallel B: 2.697 -> 2.886 GiB peak private, 2026-11-18); the trial's second pipeline
+    // (anime B 1080p 49 frames, parallel B: 2.697 -> 2.886 GiB peak private, 2026-11-18); the trial's second pipeline
     // counted as keeping its own (not measured).
     auto worker_gib = [&] {
       const bool two = gop_trial || fif == 1;  // a second pipeline a worker
@@ -1150,8 +1150,8 @@ int main(int argc, char** argv) {
     // probe at the pick is the chunk's output when it took the whole chunk), scored by ffmpeg's libvmaf
     // (CELV2_TEST_VMAF: by its formula instead). A chunk of 128 frames at most is probed whole (kept and
     // rewound), a longer one by its first 96 and then coded (4 probes of n frames cost less than 4 of 96
-    // and n up to 128). AM / Dragon Maid / 蜷画搗 120 frames at VMAF 93: each scene's
-    // VMAF 93.13-93.24; every 2nd frame instead (48 at most) 92.3-95.0 (89.9 on a Dragon Maid scene: the
+    // and n up to 128). anime B / anime D / live A 120 frames at VMAF 93: each scene's
+    // VMAF 93.13-93.24; every 2nd frame instead (48 at most) 92.3-95.0 (89.9 on a anime D scene: the
     // gaps cost more bits), runs of 8-16 frames from keyframes 92.9-94.7, pass 1's settings about 1.8 lower.
     struct VmafPick {
       int q;

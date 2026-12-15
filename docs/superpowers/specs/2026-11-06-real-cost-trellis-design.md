@@ -6,7 +6,7 @@ Q0 fell short of its bar by PSNR-Y (2dbdd6b): Q0b and Q0c come before Q1. See "Q
 
 ## Why
 
-| BD-rate, PSNR-Y, 33 frames, q100-190 | Dragon Maid | Angel Beats | AM |
+| BD-rate, PSNR-Y, 33 frames, q100-190 | anime D | anime F | anime B |
 |---|---|---|---|
 | L4 against F0: avmenc's modes, transforms, filters, CelV2's levels | +23.62 | +26.22 | +17.15 |
 | L5 against L4: which blocks are zero | +0.75 | +4.12 | -0.68 |
@@ -59,7 +59,7 @@ fewer nonzero, 12-19% more error), which fits the plain path's 0.2 against avmen
 
 ## Runs
 
-**Q0, in the oracle, no product change.** A measurement switch at L4 (8 bits, whole 128 blocks), Dragon Maid, Angel Beats, AM,
+**Q0, in the oracle, no product change.** A measurement switch at L4 (8 bits, whole 128 blocks), anime D, anime F, anime B,
 q100-190, against L4, L6 and F0. Twelve quick streams a row. `dt.py` on each.
 
 | Row | What |
@@ -74,7 +74,7 @@ Reading: the share of L4 to L6 closed, by log rate, and the area with the same l
 - Less: `dt.py`'s table back here. First suspect: avmenc's rate multiplier per superblock from TPL, which the frame's weight
   does not hold.
 
-**Q0's result (2026-11-06, 2dbdd6b; report's Q0 section).** Share of L4 to L6 closed, Dragon Maid, Angel Beats, AM:
+**Q0's result (2026-11-06, 2dbdd6b; report's Q0 section).** Share of L4 to L6 closed, anime D, anime F, anime B:
 
 | | PSNR-Y | YUV 6:1:1 |
 |---|---|---|
@@ -84,18 +84,18 @@ Reading: the share of L4 to L6 closed, by log rate, and the area with the same l
 | Qd | 46.2, 46.1, 23.7% | 57.7, 55.5, 55.7% |
 
 - **The bar stays PSNR-Y, so Q0 is short of it.** This spec's table is PSNR-Y and YUV was to stand "beside Y". Qd's YUV pass is not taken in its place: it was seen after the
-  runs, and it comes from chroma overshooting F0 (nonzero 0.81 to 1.18 times F0's) by a known departure, at 23.7% by Y on AM.
+  runs, and it comes from chroma overshooting F0 (nonzero 0.81 to 1.18 times F0's) by a known departure, at 23.7% by Y on anime B.
 - **The trellis is not dropped.** Qc against L4 is about -8.5, -12.1, -7.9% in the oracle: the largest measure in hand. The product will get less (L2z's -1.73 to -7.48% became about -1%).
 - **The first suspect was wrong, by reading.** avmenc's rate multiplier per superblock from TPL needs `deltaq_mode` 0 and only runs on ARF and KFFLT frames; the default is
   `DELTA_Q_OBJECTIVE`, whose qindex per superblock is in the stream and in Q0's weight. F0's flags are to be checked, not assumed.
 - **New suspect, the frame's weight.** `av2_compute_rd_mult()` adds `rd_boost_factor` by `gfu_boost` on every frame but key frames under lookahead: x1 to x1.5 on top of the depth factor.
   Qb had the depth factor alone, by a rebuilt depth. This fits the excess: most in inter frames, 1.06 times on key frames. Unmeasured.
-- **The weight cannot be all of it.** Qa on Dragon Maid has 18% more nonzero luma and 3% more error than F0 (q130). A weight only trades one for the other. Closed-loop drift may blur this;
+- **The weight cannot be all of it.** Qa on anime D has 18% more nonzero luma and 3% more error than F0 (q130). A weight only trades one for the other. Closed-loop drift may blur this;
   Q0b has none.
 
 **Q0b, the same residual.** At L6 the reconstruction is F0's bit for bit, so each block's residual is F0's. There, beside the coding and changing no byte, run `real::levels()` on each
 luma TCQ block with the row's CDFs (as Qc), at weights x0.7, 0.85, 1, 1.19, 1.41, 1.68, 2. Log per frame and per 64x64: the area with F0's levels, and nonzero against F0's, by weight.
-Dragon Maid, Angel Beats, AM, q130, q190. For blocks that differ at the best weight, also log where they differ: end of block past F0's, the same end with other levels, F0 all zero.
+anime D, anime F, anime B, q130, q190. For blocks that differ at the best weight, also log where they differ: end of block past F0's, the same end with other levels, F0 all zero.
 
 - The best weight per frame halves or better the differing area at x1, and varies little within a frame: the frame's weight. Q0c takes it.
 - It varies within frames: a weight per superblock. First check F0's `deltaq_mode`.

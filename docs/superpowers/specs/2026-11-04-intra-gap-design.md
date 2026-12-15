@@ -2,15 +2,15 @@
 
 2026-11-04. Follows docs/reports/2026-11-03-intra-rd.md (64x64 intra blocks and RD mode choice, 613f72c:
 -1.32% over 120 frames; one frame against avmenc cpu-used 6 from +44-58% to about +30% on Flash and from
-+47% to about +20% on AIR). Three fixes, one at a time, each kept or dropped on its own numbers.
++47% to about +20% on anime A). Three fixes, one at a time, each kept or dropped on its own numbers.
 
 ## Why
 
 A keyframe still costs CelV2 far more than avmenc with the same tools. That report lists three
 remaining differences:
 
-1. **Chroma (CfL).** avmenc uses CfL on 95% of AIR's area and 69% of Flash's; CelV2 on 36% and 0%.
-   Without CfL avmenc loses +26.9% on AIR.
+1. **Chroma (CfL).** avmenc uses CfL on 95% of anime A's area and 69% of Flash's; CelV2 on 36% and 0%.
+   Without CfL avmenc loses +26.9% on anime A.
    - CelV2 offers only two of AV2's three CfL types: the derived alpha (`CFL_DERIVED_ALPHA`) and MHCCP
      (`CFL_MULTI_PARAM`), not the signalled alpha (`CFL_EXPLICIT`, AV1's form).
    - It scores CfL by a SATD from the source luma, times 1.2 (block_writer.cpp, the chroma mode
@@ -18,7 +18,7 @@ remaining differences:
 2. **Luma transform splits.** avmenc's intra blocks hardly split their transform; CelV2 splits 17-21% of
    the area, and on Flash codes about twice avmenc's transform blocks (39.9k ends of block against
    18.9k).
-3. **128x128 / 128x64 blocks.** avmenc uses them on 17% of AIR's area; CelV2 decides in 64x64 units.
+3. **128x128 / 128x64 blocks.** avmenc uses them on 17% of anime A's area; CelV2 decides in 64x64 units.
 
 ## Stage 0: measure the gap again
 
@@ -26,9 +26,9 @@ remaining differences:
   `scratchpad\me\tmp\`,
   a temporary folder: copy them somewhere stable first):
   - `iv_flash_f20_0.y4m` and `iv_flash_f100_0.y4m` (Flash, 1440x1080);
-  - `iv_airop240_60.y4m` (AIR OP frame 60);
-  - `iv_g_am30_0.y4m` (AM), `iv_g_md_0.y4m` (Dragon Maid);
-  - frame 0 of `g_ck.y4m` (chika) and of `g_yo.y4m` (吉村, live action), cut out.
+  - `iv_aaop240_60.y4m` (anime A frame 60);
+  - `iv_g_am30_0.y4m` (anime B), `iv_g_md_0.y4m` (anime D);
+  - frame 0 of `g_ck.y4m` (anime E) and of `g_yo.y4m` (live A, live action), cut out.
 - **Runs:** CelV2 after 613f72c against avmenc cpu-used 6 with CelV2's tools, matched in PSNR-Y, with
   the previous tools (`gap/acct.c`, `gap/qmatch.py` in the same scratchpad).
 - **Recorded per frame:**
@@ -92,12 +92,12 @@ remaining differences:
 - **One frame**, each fix in turn, on stage 0's seven frames at qindex 100 / 130 / 160 / 190:
   - the BD-rate against before the fix;
   - the bytes gap to avmenc at matched PSNR-Y.
-  - Goal: Flash from about +30% to +15% or less, AIR from about +20% to +10% or less, once all three are
+  - Goal: Flash from about +30% to +15% or less, anime A from about +20% to +10% or less, once all three are
     in.
-- **120 frames**, each fix: `g_air`, `g_md`, `g_am30`, `g_ck`, `g_ab` (720p), `g_yo`, `g_cr`, `g_pa` from
+- **120 frames**, each fix: `g_aa`, `g_md`, `g_am30`, `g_ck`, `g_ab` (720p), `g_yo`, `g_cr`, `g_pa` from
   the same folder; `--refs 7`, qindex 100-190, BD-rate by global-MSE PSNR-Y.
   - Kept if the mean is negative and no source is worse than +0.5%.
-  - CfL by default: if 吉村, crowd_run and park_joy are within +0.2% in Y and negative in YUV (6:1:1).
+  - CfL by default: if live A, crowd_run and park_joy are within +0.2% in Y and negative in YUV (6:1:1).
 - **Speed:** within 5% per fix. A slowdown beyond it does not by itself drop the fix: the implementing
   session profiles the encoder and looks for an equal speed gain elsewhere (another stage made faster)
   to offset it, and reports the two together. If none is found, it reports the loss to the user and

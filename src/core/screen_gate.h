@@ -15,13 +15,13 @@ struct ScreenShares {
 ScreenShares screen_shares(const Frame420& f);
 
 // The threshold, from the per-frame logs (q130): Flash's palette share 0.043-0.235, the regular sources'
-// at most 0.031 (Dragon Maid), the rest 0.010. kPaletteSpan (not in the spec): without it the slow
+// at most 0.031 (anime D), the rest 0.010. kPaletteSpan (not in the spec): without it the slow
 // shading of test_frames.h's scene_frame (5 values a 16x16) passed.
 constexpr double kPaletteShare = 0.04;
 constexpr int kPaletteSpan = 32;
 
 // The tools are on for a frame when the palette share passes. Not the repeat share, against the spec:
-// it overlaps (Flash 0.02-0.25; Angel Beats up to 0.40, AM demo 0.17, AIR 0.15) and those sources gain
+// it overlaps (Flash 0.02-0.25; anime F up to 0.40, anime B demo 0.17, anime A 0.15) and those sources gain
 // nothing from the tools (--screen 1: +0.02, +0.09, +0.04%). It stays in the log.
 inline bool screen_gate(const ScreenShares& s) { return s.palette >= kPaletteShare; }
 

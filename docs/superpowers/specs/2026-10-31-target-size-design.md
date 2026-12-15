@@ -94,7 +94,7 @@ celv2enc -i 入力 -o 出力.ivf   <本番と同じ設定> --pass 2 --stats 統�
 - サイズ: 指定の 97〜100%、超えることはない。
 - 画質: 同じサイズになる qindex 一定の符号化と比べて、PSNR-Y の差が 0.1 dB 以内。
 - 時間: 普段の約 1.3〜1.5 倍（`--preset max` と組み合わせると下調べの割合はもっと小さい）。
-- 計測: 120 フレームの 8 本（アニメ: AM、Dragon Maid、AIR、chika、Angel Beats。実写: 吉村、
+- 計測: 120 フレームの 8 本（アニメ: anime B、anime D、anime A、anime E、anime F。実写: live A、
   crowd_run、park_joy）と、600 フレームの混在区間 4 本。それぞれ指定サイズを 3 段階（q100、
   q150、q190 で qindex 一定にしたときのサイズの 0.9 倍）にして、出力のサイズ、PSNR-Y、時間を
   記録する。

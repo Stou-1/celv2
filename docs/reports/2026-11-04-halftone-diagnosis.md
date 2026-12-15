@@ -1,6 +1,6 @@
 # 網点の場面の診断（段階 1、2026-11-04）
 
-設計書：docs/superpowers/specs/2026-11-04-halftone-analysis-design.md。Dragon Maid OP 120 フレーム 1080p。
+設計書：docs/superpowers/specs/2026-11-04-halftone-analysis-design.md。anime D 120 フレーム 1080p。
 
 ## 結論
 

@@ -12,7 +12,7 @@ Spec: docs/superpowers/specs/2026-11-04-retire-cuda-design.md.
 
 ## Speed
 
-`--workers auto --refs 7 --qindex 130`, the speed ledger's runs, celv2_h at 1ced58a, one run each (S2-AIR three), under
+`--workers auto --refs 7 --qindex 130`, the speed ledger's runs, celv2_h at 1ced58a, one run each (S2-anime A three), under
 load (eight avmenc on 48 threads), so the fps are below the ledger's baseline. Decision is `CELV2_PROFILE`'s CPU-side stage,
 not the GPU's time.
 
@@ -20,12 +20,12 @@ not the GPU's time.
 |---|---|---|---|---|---|
 | a16k (9 frames) | 0.136 | 0.135 | -0.7% | 0.044 | 9.95 / 7.22 / 13.36 |
 | S1 | 9.51 | 9.19 | -3.3% | 1.40 | 20.38 / 5.64 / 8.02 |
-| S2 AIR | 9.34 | 8.88 | -4.8% | 1.45 | 19.12 / 5.63 / 8.01 |
-| S2 Dragon Maid | 7.69 | 7.49 | -2.6% | 1.28 | 21.59 / 5.44 / 9.48 |
+| S2 anime A | 9.34 | 8.88 | -4.8% | 1.45 | 19.12 / 5.63 / 8.01 |
+| S2 anime D | 7.69 | 7.49 | -2.6% | 1.28 | 21.59 / 5.44 / 9.48 |
 | S3 | 2.08 | 2.06 | -1.3% | 0.43 | 12.12 / 4.07 / 4.75 |
 | S4 | 2.14 | 2.12 | -1.1% | 0.79 | 31.95 / 10.20 / 14.16 |
 
-S2 AIR is the mean of its three runs (Vulkan -5.0, -5.1, -4.5%). The gap is largest at 1080p, where the GPU's share is
+S2 anime A is the mean of its three runs (Vulkan -5.0, -5.1, -4.5%). The gap is largest at 1080p, where the GPU's share is
 largest, and smallest at 16K, where the CPU limits the encode. The B50 is 3-7x slower than the RTX 5090.
 
 Not measured here: the engines alone (engine_bench), a quiet machine, and Vulkan's peak VRAM at 16K on both cards.
@@ -86,8 +86,8 @@ CUDA). RTX 5090, `--refs 7 --qindex 130 --tune animation`, 2 rounds alternating,
 |---|---|---|---|---|
 | S1, auto | 10.67 / 9.88 | -7.4% | 1.88 / 1.18 | 34.6 / 49.6 |
 | S1, 1 worker | 6.38 / 6.22 | -2.5% | 0.84 / 0.79 | 25.3 / 24.1 |
-| S2 AIR, auto | 9.94 / 9.44 | -5.0% | 1.85 / 1.30 | 29.5 / 38.0 |
-| S2 AIR, 1 worker | 5.58 / 5.80 | +3.9% | 0.88 / 0.79 | 20.1 / 21.3 |
+| S2 anime A, auto | 9.94 / 9.44 | -5.0% | 1.85 / 1.30 | 29.5 / 38.0 |
+| S2 anime A, 1 worker | 5.58 / 5.80 | +3.9% | 0.88 / 0.79 | 20.1 / 21.3 |
 
 `engine_bench`, S1, 30 frames, one engine alone, ms a frame: 2 references CUDA 15.7, Vulkan 5090 32.9, B50 180.1;
 7 references CUDA 39.4, Vulkan 5090 55.5, B50 472.1.
@@ -107,7 +107,7 @@ Same exe, `CELV2_VK_FAMILY=0` (the graphics family) against the compute-only fam
 | Run | graphics fps | compute fps | change | first row, ms |
 |---|---|---|---|---|
 | S1 | 9.92 | 9.91 | -0.1% | 42.7 / 47.6 |
-| S2 AIR | 9.40 | 9.47 | +0.7% | 37.4 / 40.8 |
+| S2 anime A | 9.40 | 9.47 | +0.7% | 37.4 / 40.8 |
 
 The same bytes. Not +1% on both, so V1 is not kept on its own. **The code stays, against the spec's rule:** it costs
 nothing measurable, and V2 takes queues from the family: the B50's graphics family has 1 queue, its compute family 4
@@ -121,11 +121,11 @@ V1's exe against V2's, and V2 on the graphics family (`CELV2_VK_FAMILY=0`), `--w
 | Run | V1 fps | V2 fps | V2, graphics family | first row, ms (V1 / V2) |
 |---|---|---|---|---|
 | S1 | 9.66 | 10.32 (+6.8%) | 10.01 (+3.6%) | 42.8 / 28.6 |
-| S2 AIR | 9.39 | 9.54 (+1.6%) | 9.32 (-0.8%) | 37.3 / 26.1 |
+| S2 anime A | 9.39 | 9.54 (+1.6%) | 9.32 (-0.8%) | 37.3 / 26.1 |
 
 The same bytes. **Kept.** The first row now comes earlier than on CUDA (34.6 and 29.5 ms in V0). The compute family is
-worth 3 and 2 points on top, so V1's default stays. Against V0's CUDA medians V2 is -3.3% (S1) and -4.0% (S2 AIR), on
-runs of different hours: V3 next, then one CUDA run beside the result. S2 Dragon Maid, S3 and the B50 are checked once
+worth 3 and 2 points on top, so V1's default stays. Against V0's CUDA medians V2 is -3.3% (S1) and -4.0% (S2 anime A), on
+runs of different hours: V3 next, then one CUDA run beside the result. S2 anime D, S3 and the B50 are checked once
 for V2 and V3 together.
 
 ## V3, the motion search by level, and one queue per GPU (2026-11-08)
@@ -143,13 +143,13 @@ V2's exe against V3 on one queue, V3 on V2's queues, and CUDA, `--workers auto`,
 | Run | V2 | V3, one queue | V3, many queues | CUDA |
 |---|---|---|---|---|
 | S1 | 10.45 | 10.47 (+0.2%) | 10.50 (+0.5%) | 10.51 (+0.6%) |
-| S2 AIR | 9.56 | 9.70 (+1.5%) | 9.78 (+2.3%) | 10.00 (+4.6%) |
+| S2 anime A | 9.56 | 9.70 (+1.5%) | 9.78 (+2.3%) | 10.00 (+4.6%) |
 
 The same bytes everywhere. V3 alone (many queues against V2) gives +0.5 and +2.3%; the first run gave
 +1.7 and -1.0%. Neither run reached +1% on both, so V3 was first dropped (bfc1ccb). One queue costs 0.3 and
 0.8% on the 5090, within the spread, and is kept for the B50.
 
-V1's exe against V3 on one queue: S2 Dragon Maid 7.95 -> 8.37 fps (+5.2%), S3 2.16 -> 2.19 (+1.4%), the B50 on
+V1's exe against V3 on one queue: S2 anime D 7.95 -> 8.37 fps (+5.2%), S3 2.16 -> 2.19 (+1.4%), the B50 on
 S1 1.47 -> 2.34 (+59.4%, the same bytes, no crash).
 
 **V3 kept after all, against the spec's rule.** The V4 run showed the B50 at 1.71 fps without V3. In one run,
@@ -158,7 +158,7 @@ never cost more than 1% in any of its runs. The rule measures the 5090 only and 
 gain this size on the second GPU outweighs a 5090 gain under +1%. Of the B50's +59% against V1, V2 with one queue
 gives +16.5% and V3 the rest.
 
-Gap to CUDA after V1, V2 and one queue: 0.4% on S1, 3.1% on S2 AIR. Over 2% on AIR: V4 next.
+Gap to CUDA after V1, V2 and one queue: 0.4% on S1, 3.1% on S2 anime A. Over 2% on anime A: V4 next.
 
 ## V4, spin, then sleep (2026-11-08)
 
@@ -168,14 +168,14 @@ queue (without V3: V3 was out when V4 was built), 3 rounds alternating:
 | Run | V2, one queue | V4 | CUDA |
 |---|---|---|---|
 | S1 | 10.22 | 10.30 (+0.8%) | 10.83 (+6.0%) |
-| S2 AIR | 9.65 | 9.41 (-2.5%) | 9.94 (+3.0%) |
+| S2 anime A | 9.65 | 9.41 (-2.5%) | 9.94 (+3.0%) |
 
-S2 Dragon Maid -0.7%, S3 +0.2%, the B50 0% (1.71 both). The same bytes. CPU a frame (cores / fps) within V4's +1%
-bound: 2.97 -> 2.96 on S1, 3.35 -> 3.37 on AIR. **V4 not kept** (reverted; the spin_then_block test goes with it).
+S2 anime D -0.7%, S3 +0.2%, the B50 0% (1.71 both). The same bytes. CPU a frame (cores / fps) within V4's +1%
+bound: 2.97 -> 2.96 on S1, 3.35 -> 3.37 on anime A. **V4 not kept** (reverted; the spin_then_block test goes with it).
 
 ## Reading of the wait spec (2026-11-08)
 
-Kept: V1, V2 with one queue per GPU, V3. The gap to CUDA with them is 0.4% on S1 and 3.1% on S2 AIR (the V3 run,
+Kept: V1, V2 with one queue per GPU, V3. The gap to CUDA with them is 0.4% on S1 and 3.1% on S2 anime A (the V3 run,
 CUDA beside it). CUDA's own speed moves between runs of different hours (S1: 10.51 and 10.83 fps), so a gap is
 read only beside a CUDA run of the same hour. **Between 2 and 5% after every row:** the kept rows stand and the
 gap goes to the user, as the spec says; the 2026-11-05 waiver (5%) covers it.
@@ -202,7 +202,7 @@ Speed, `--workers auto`, rounds alternating, the same bytes on every run:
 | Run | v3q (84617c4) | merge (e392769) | merge, no CUDA | no CUDA, barrier on row batches only |
 |---|---|---|---|---|
 | S1, 5090, 3 rounds | 10.64 | 10.23 (-3.8%) | | |
-| S2 AIR, 5090, 3 rounds | 9.72 | 9.71 (-0.1%) | | |
+| S2 anime A, 5090, 3 rounds | 9.72 | 9.71 (-0.1%) | | |
 | S1, B50, 3 rounds | 2.35 | 2.32 (-1.5%) | | |
 | S1, B50, 3 rounds, again | 2.35 | | 2.35 (0.0%) | 2.35 (+0.1%) |
 | S1, 5090, 5 rounds | 10.62 | | 10.70 (+0.7%) | 10.52 (-0.9%) |

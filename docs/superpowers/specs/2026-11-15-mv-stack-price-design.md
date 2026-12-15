@@ -10,9 +10,9 @@ aside and judged in a later phase; the bars are compression only, PSNR-YUV 6:1:1
   but NEARMV means "equal to the parent square's engine MV", and every NEWMV costs the same whatever its
   difference. The coder then codes each block against the real stack (BlockWriter, the single-reference path:
   `av2_find_mv_refs()`, NEARMV where a candidate equals the MV, else NEWMV from the nearest candidate).
-- **Diagnosis B** (celv2-bench\l1l2\diagb\step34_result.txt): on Dragon Maid, where avmenc's choice was a trial
+- **Diagnosis B** (celv2-bench\l1l2\diagb\step34_result.txt): on anime D, where avmenc's choice was a trial
   and lost (class s), its J was higher mostly in side bits (225 M against 48 M in each of distortion and residual
-  bits, J units a leaf at q100). On Angel Beats the class with no MV difference to code (n) holds 14.3 points of
+  bits, J units a leaf at q100). On anime F the class with no MV difference to code (n) holds 14.3 points of
   the 23.4.
 - **The product gates** (docs/reports/2026-11-15-deeper-search-gates.md): each reference's best MV (W1) is +0.47%
   YUV and every pair (W6) +0.08%: more MVs do not pay while their differences are free or all alike.
@@ -44,7 +44,7 @@ For a single-reference inter trial with reference r and MV v, given the block's 
   Skip mode's pair is priced as the coder codes it: the skip mode flag alone where the pair is the frame's skip
   pair with that stack's MVs. `kSideCompBias` (20 bits) is swept again from 0 with this, since it stood in for
   what is now priced.
-- Skip mode's error, amended 2026-11-16 (celv2-bench\md_ss2_check: with `CELV2_WIDE=2`, Dragon Maid q100, frame
+- Skip mode's error, amended 2026-11-16 (celv2-bench\md_ss2_check: with `CELV2_WIDE=2`, anime D q100, frame
   24, two flat 64x32 patches became skip-mode blocks with stack MVs of (-112, +36) and (-18, -27) pel and no
   residual; luma error there +296%, 70% of that run's SSIMULACRA2 loss): a skip-mode trial has no residual
   part, so its J is the flag plus the full prediction error of the inherited pair, luma and (with row 2) chroma,
@@ -69,13 +69,13 @@ they are every distinct entry up to `max_drl_bits + 1` of each single reference 
 the first 2 entries of each pair the block already tries; the skip-mode pair too where the frame allows it.
 
 Amended 2026-11-16 from diagnosis B's complete tables (celv2-bench\l1l2\diagb\fix_g_shares.txt): taking
-avmenc's class n choices gains 14.3 points on Angel Beats (10.8 where the pass's J agrees), 0.4 to 0.95 on
-Dragon Maid, and loses 1.1 to 2.2 on AM, crowd_run, chika and yo. On three of those four the loss is in the
-leaves the pass's J rejects; on AM it stays (-1.71 points) where the pass's J agrees. So:
+avmenc's class n choices gains 14.3 points on anime F (10.8 where the pass's J agrees), 0.4 to 0.95 on
+anime D, and loses 1.1 to 2.2 on anime B, crowd_run, anime E and yo. On three of those four the loss is in the
+leaves the pass's J rejects; on anime B it stays (-1.71 points) where the pass's J agrees. So:
 
-- `X_MVN` is kept only if, against the price alone, no source is over +0.3% YUV at 33 frames; AM's number is in
+- `X_MVN` is kept only if, against the price alone, no source is over +0.3% YUV at 33 frames; anime B's number is in
   the report either way.
-- The mechanism check runs on AM as well as the two anime sources: with `X_MVN=1` AM's bytes at q130 do not
+- The mechanism check runs on anime B as well as the two anime sources: with `X_MVN=1` anime B's bytes at q130 do not
   rise by more than 0.5%. If they do under stage A and not under stage B, that is the stale stack, and the
   report says so.
 
@@ -137,8 +137,8 @@ and the reading). Three things change here:
 
 ## Stopped (2026-11-16)
 
-The mechanism check missed both bars (Dragon Maid's class s side-bit gap -41% a leaf against half; Angel
-Beats' class n into e or s 20.8% against half; docs/reports/2026-11-16-mv-stack-mechanism-check.md on
+The mechanism check missed both bars (anime D's class s side-bit gap -41% a leaf against half; anime F
+' class n into e or s 20.8% against half; docs/reports/2026-11-16-mv-stack-mechanism-check.md on
 gate/mv-stack-oracle). By this design's rule stage B is not built. What is kept from it: the price inside the
 leaf only (A1) and the priced tree as an alternative judged by coding (kind `p`), both in
 specs/2026-11-16-alt-trees-design.md; and W1, W2, W6 "again", which are that design's kinds `r`, `w`, `c`.
@@ -146,7 +146,7 @@ specs/2026-11-16-alt-trees-design.md; and W1, W2, W6 "again", which are that des
 ## The same bytes when off
 
 - Stage A: nothing in the product build. In the gate build, neither variable set gives HEAD's bytes (md5 on S1's
-  first 33 frames, g_air, g_yo; `scripts\test.ps1`).
+  first 33 frames, g_aa, g_yo; `scripts\test.ps1`).
 - Stage B: one setting (its name with the main session; off by default until the user decides). Off: the pass
   chooses as today, before the coder, and none of the new code runs. The check is the same md5 set at 600 frames
   of S1 plus the tests, with the setting unset.
@@ -157,9 +157,9 @@ specs/2026-11-16-alt-trees-design.md; and W1, W2, W6 "again", which are that des
 `tools/c17/bd_run.py`, 33 frames, the 8 sources, q100 / 130 / 160 / 190, against HEAD's default; SSIMULACRA2 as
 bd_run.py now gives it.
 
-1. **Mechanism first** (diagnosis B's build, Dragon Maid and Angel Beats, level 1, the dump on, with the price):
-   class s's area and its side-bit gap fall by half or more on Dragon Maid; with `X_MVN=1`, half or more of
-   Angel Beats' class n area becomes e or s. If neither moves, stop: the stack is not what the pass was missing.
+1. **Mechanism first** (diagnosis B's build, anime D and anime F, level 1, the dump on, with the price):
+   class s's area and its side-bit gap fall by half or more on anime D; with `X_MVN=1`, half or more of
+   anime F' class n area becomes e or s. If neither moves, stop: the stack is not what the pass was missing.
 2. **The price alone** (`X_MVW` 0.5 and 1.0, the pass's bit weight 0.025 / 0.03 / 0.035): the best cell.
 3. **With the stack trials** (`X_MVN=1`) at that cell.
 4. **A third run** from run 2's stacks at the best setting.
@@ -168,7 +168,7 @@ Bars to go on to stage B, at the best setting of 2 or 3:
 
 | | Bar |
 |---|---|
-| PSNR-YUV 6:1:1 | mean -0.5% or better, and Dragon Maid or Angel Beats -1.5% or better |
+| PSNR-YUV 6:1:1 | mean -0.5% or better, and anime D or anime F -1.5% or better |
 | PSNR-Y | no source over +1% |
 | SSIMULACRA2 | mean no worse than 0%; any source over +1% named in the report |
 | Run 3 against run 2 | within 0.3 points of the mean; a larger move means stage A understates or overstates, and the report says which way |
@@ -197,7 +197,7 @@ On the stage B build with the price on, each against that build without the swit
 |---|---|---|---|
 | `CELV2_WIDE=1` | each reference's best MV on every block | row 1's per-reference trials | YUV mean -0.5% or better, SSIMULACRA2 mean no worse than 0% |
 | `CELV2_WIDE=6` | every pair | row 1's pair slots | the same |
-| `CELV2_WIDE=2` | full search, 64 pel | row 6 (the wide search in two stages) | Angel Beats or Dragon Maid -1.5% or better and the mean no worse than 0%: it is a ceiling for two sources, not a default. Amended 2026-11-16 after its product gate without the price (YUV -0.41%, Angel Beats -2.81%; SSIMULACRA2 +0.27%, Dragon Maid +2.83%: fails): SSIMULACRA2 mean no worse than 0% and Dragon Maid no worse than +1% as well, with Dragon Maid's share of area beyond 8 pel reported on both sides |
+| `CELV2_WIDE=2` | full search, 64 pel | row 6 (the wide search in two stages) | anime F or anime D -1.5% or better and the mean no worse than 0%: it is a ceiling for two sources, not a default. Amended 2026-11-16 after its product gate without the price (YUV -0.41%, anime F -2.81%; SSIMULACRA2 +0.27%, anime D +2.83%: fails): SSIMULACRA2 mean no worse than 0% and anime D no worse than +1% as well, with anime D's share of area beyond 8 pel reported on both sides |
 
 If the stage A gate passes, the same three can be run on the gate build first (run 1's stacks): a day earlier,
 with stage A's caveats. A switch still at or above 0% after the price has its row closed in tried-not-kept with

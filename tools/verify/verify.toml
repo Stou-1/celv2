@@ -14,7 +14,7 @@ dav2d = 'dav2d-upstream\build_main\tools\dav2d.exe'  # upstream dav2d
 
 qindex = 130
 refs = 7
-anime = ["md", "air", "am30", "ck", "ab"]  # get --tune animation
+anime = ["md", "aa", "am30", "ck", "ab"]  # get --tune animation
 
 [settings]  # name = extra encoder args
 default = []
@@ -28,6 +28,6 @@ frames = 17
 settings = ["default", "fast"]
 
 [p33]  # after a stage-0 SAME: 1080p 33f md5 check (m0161\check.ps1's set)
-clips = ["md", "yo", "air", "am30", "ck", "ab", "cr", "pa"]
+clips = ["md", "yo", "aa", "am30", "ck", "ab", "cr", "pa"]
 frames = 33
 fast_clips = ["md", "yo"]

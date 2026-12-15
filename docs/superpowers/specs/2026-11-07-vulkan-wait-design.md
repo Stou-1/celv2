@@ -5,7 +5,7 @@ Vendor-neutral: one code path, no driver or GPU names in it.
 
 ## Why
 
-| Default settings, quiet machine | S1 fps, cores busy | S2 AIR fps, cores busy |
+| Default settings, quiet machine | S1 fps, cores busy | S2 anime A fps, cores busy |
 |---|---|---|
 | CUDA | 10.92, 32.5 | 10.22, 34.0 |
 | Vulkan | 10.19, 29.9 | 9.44, 31.7 |
@@ -36,11 +36,11 @@ From reading `src/vk/` and `src/gpu/engine.cu`, and `vulkaninfo` on both GPUs. N
 
 ## Runs
 
-Every run: S1 and S2 AIR, ledger's settings, RTX 5090, old and new alternating, 3 rounds, medians. The default's spread is 1-2% in fps, so a row is kept at +1% or better on both, and no worse than -1% on S2 Dragon Maid, S3 and the B50 on S1. The rows stack in the order kept.
+Every run: S1 and S2 anime A, ledger's settings, RTX 5090, old and new alternating, 3 rounds, medians. The default's spread is 1-2% in fps, so a row is kept at +1% or better on both, and no worse than -1% on S2 anime D, S3 and the B50 on S1. The rows stack in the order kept.
 
 **V0, where the wait is. No change to the output.**
 - `CELV2_PROFILE` gains two wall times a frame, mean over frames: `launch()`, and the end of `launch()` to the first row published. Both engines.
-- S1 and S2 AIR, `--workers auto` and `--workers 1`, CUDA and Vulkan, 2 rounds alternating. `engine_bench` at 7 references on the current build, both engines.
+- S1 and S2 anime A, `--workers auto` and `--workers 1`, CUDA and Vulkan, 2 rounds alternating. `engine_bench` at 7 references on the current build, both engines.
 
 Reading:
 - Gap at `--workers 1` under 2%: it is between engines. V1, V2, V3, then V4 if needed.
@@ -63,7 +63,7 @@ Queues of one device may not run together on every GPU. Nothing here promises it
 - `Context::dispatch()` gets a form with no barrier, and `barrier()` becomes public. Each reference has its own `mvx`, `mvy`, so nothing changes in them.
 - One stream cannot do this. This is the row where Vulkan may pass CUDA.
 
-**V4, spin, then sleep.** `wait()` polls `vkGetSemaphoreCounterValue` for up to 200 us, then calls `vkWaitSemaphores`. Bound: +1% CPU a frame on S1 and S2 AIR. Only if the gap is still over 2%.
+**V4, spin, then sleep.** `wait()` polls `vkGetSemaphoreCounterValue` for up to 200 us, then calls `vkWaitSemaphores`. Bound: +1% CPU a frame on S1 and S2 anime A. Only if the gap is still over 2%.
 
 ## Reading
 

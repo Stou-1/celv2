@@ -124,7 +124,7 @@ goes down by 24 x (still share - 1/2) x 2, the still share being the part of the
 levels between the mini-GOP's first frame and its anchor (anime C 0.74-1.0, live action ~0.75, anime A
 ~0.7, anime B 0.4-0.75, fast Xiph clips 0.1-0.4).
 
-| boost | floor | anime C | live action | anime D | AM 30 / 60 s | anime A | fast clips |
+| boost | floor | anime C | live action | anime D | anime B 30 / 60 s | anime A | fast clips |
 |---|---|---|---|---|---|---|---|
 | 12 | none | -3.0% | -2.8% | -1.2% | +0.4 / +1.3% | -2.5% | +0.2 to +0.6% |
 | 16 | 1/2 | -5.6% | -2.5% | -1.7% | -1.8 / -0.5% | -2.8% | |
@@ -136,7 +136,7 @@ levels between the mini-GOP's first frame and its anchor (anime C 0.74-1.0, live
 Keyframes the same way, from the still share to the frame up to 8 ahead, by up to 48 (after the
 anchors' boost; 120 frames q100-190, then q40-100 on 30 frames):
 
-| boost | AM 30 / 60 s | anime D | anime A | live action | anime C | fast clips |
+| boost | anime B 30 / 60 s | anime D | anime A | live action | anime C | fast clips |
 |---|---|---|---|---|---|---|
 | 16 | -0.5 / -1.2% | -0.9% | +0.1% | +0.1% | +0.3% | |
 | 32 | -1.4 / -2.2% | -1.4% | +0.1% | -0.1% | -0.1% | same bytes |
@@ -240,7 +240,7 @@ random offsets near both qindex ends).
 
 33 frames 1080p q100-190 against `--deltaq 0`, Y (U, V):
 
-| | anime AM | anime A | anime kaguya | anime D | live action |
+| | anime B | anime A | anime C | anime D | live action |
 |---|---|---|---|---|---|
 | as AVM (sqrt(beta)) | +0.72% | +2.27% | +0.67% | +0.06% | -1.42% (-6.2, -6.0%) |
 | finer only | +0.36% | +0.56% | | | -0.67% |
@@ -249,9 +249,9 @@ random offsets near both qindex ends).
 | finer only, beta^0.25 | +0.18% | +0.42% | | | -0.44% |
 
 Not double counting with the anchors' still-share boost: without the boost, TPL offsets lose more
-(against the default: anime AM +1.13% / +0.19% without either, anime A +7.6% / +4.0%, live action
+(against the default: anime B +1.13% / +0.19% without either, anime A +7.6% / +4.0%, live action
 -0.7% / +0.5%). avmenc's own delta q (deltaq-mode 1 against 0, cpu-used 6, q100-190) gains -0.42% on anime
-AM and +0.05% on live action. So `--deltaq` stays off; the plumbing (FrameSpec::sb_dq, the delta
+anime B and +0.05% on live action. So `--deltaq` stays off; the plumbing (FrameSpec::sb_dq, the delta
 qindex syntax, per-superblock quantizers) stays for perceptual or low-bitrate allocation (plan
 step 7).
 
@@ -261,10 +261,10 @@ step 7).
 4 or 8 pel (AV2's precision set under a quarter-pel frame), the predictor rounded to that precision
 plus the difference in its steps. The coder tries the coarser three after the NEWMV refinement, by
 RD cost with the difference's and the precision symbols' bits; compound blocks code the frame's.
-33 frames 1080p q100-190 against `--flexmv 0`, Y (U, V): anime AM -0.49% (-0.65, -0.57%), live
-action -0.12% (+0.26, +0.33%), anime A -1.26% (-1.14, -0.72%), anime kaguya -1.48% (-0.55,
+33 frames 1080p q100-190 against `--flexmv 0`, Y (U, V): anime B -0.49% (-0.65, -0.57%), live
+action -0.12% (+0.26, +0.33%), anime A -1.26% (-1.14, -0.72%), anime C -1.48% (-0.55,
 -1.28%), anime D -0.60%; the same speed.
 
 `--tmv` (off): temporal MVs again with today's GOP and 128x128 superblocks (the header lacked the
-TMVP sampling-step bit those need; fixed): anime A -3.77%, kaguya -0.44%, anime AM +0.02%, live
+TMVP sampling-step bit those need; fixed): anime A -3.77%, anime C -0.44%, anime B +0.02%, live
 action +0.55%, anime D +2.17%.

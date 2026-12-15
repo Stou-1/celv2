@@ -1,9 +1,21 @@
-# CelV2
+# CelV2 — open-source AV2 video encoder with Vulkan GPU acceleration
 
-An experimental AV2 encoder. A GPU (Vulkan) searches motion and scores candidate
-partitions and modes; the CPU re-picks them by rate and distortion, codes the bitstream and
-reconstructs with the AVM reference code. Every frame CelV2 writes decodes bit-exactly with the AVM
-v1.0.0 decoder: the tests compare per-frame MD5s against the in-process AVM decoder.
+**CelV2** is a free, open-source, experimental encoder for **AV2** (AOM Video 2), the video codec that the
+Alliance for Open Media develops as the successor to AV1. It runs on Windows. A Vulkan GPU searches motion and
+scores candidate partitions and modes (a CPU can do it too, with the same output); the CPU then picks among them by
+rate and distortion and writes the AV2 stream with the AVM reference code.
+
+日本語の説明は [README_ja.md](README_ja.md) にあります。 Project page: <https://stou-1.github.io/celv2/>
+
+| | |
+|---|---|
+| Codec | AV2, as decoded by AVM v1.0.0. The tests compare per-frame MD5s with the AVM decoder, bit for bit |
+| Platform | Windows 10 / 11, 64-bit, a CPU with AVX2 |
+| Acceleration | Vulkan GPU (tested on an RTX 5090 and an Intel Arc Pro B50). Without one, the CPU gives the same bytes, much more slowly |
+| Input / output | `celv2enc`: y4m 4:2:0 at 8 or 10 bits to IVF. The GUI: any video ffmpeg reads, to MP4 |
+| Front ends | Command line and Windows GUI (Japanese UI) in one zip; the [AviUtl2 output plugin](https://github.com/Stou-1/celv2-aviutl2) is a separate download |
+| License | BSD 3-Clause Clear |
+| Status | Experimental. It still needs more bits than the best AV1 encoders ([how many](#status)) |
 
 CelV2 is an independent project. It is not affiliated with or endorsed by the Alliance for
 Open Media.
@@ -49,16 +61,13 @@ building from source. [gui/README_ja.txt](gui/README_ja.txt) (Japanese) says how
 - Decision engines: Vulkan (tested on an RTX 5090 and an Arc Pro B50) and a CPU fallback, both
   giving the same bytes.
 
-It still needs more bits than the best AV1 encoders. On the project's eight 1080p test clips (120
-frames, qindex 100 to 190, measured on 2026-11-13 against 10-bit SVT-AV1 4.2.0 and libaom at crf 20
-to 56), it needs on average 34% more bits than SVT-AV1 preset 0 for the same PSNR-YUV (6:1:1), 19%
-more for the same PSNR-Y and 37% more for the same SSIMULACRA2; 40% more than libaom (cpu-used 0) and
-20% more than SVT-AV1 preset 2 by PSNR-YUV. By clip the gap to SVT-AV1 preset 0 runs from 14% (two
-anime clips) to 68% (grainy live action), and it is larger at low bitrates. A 600-frame 1080p anime
-clip with 6 scenes codes at about 12 fps (`--tune animation --workers auto`, qindex 130) on an RTX
-5090 and a 24-core Xeon. See docs/design for the measurements behind each choice. (The clips named there,
-"anime A" to "anime E" and "live action", are private and not distributed; the Xiph clips
-crowd_run, park_joy and ducks_take_off are public.)
+It still needs more bits than the best AV1 encoders. On the project's eight 1080p test clips (120 frames, qindex 100
+to 190), the default of v0.4.0 needs on average 17.2% more bits than SVT-AV1 preset 0 for the same PSNR-YUV (6:1:1,
+both at 10 bits). v0.4.1 compresses the same. The default takes 3.4 to 4.7 times as long as v0.3.0; `--preset fast`
+takes 0.85 to 0.92 times v0.3.0's time at 1080p, with files about 8% larger than the default's. See docs/design for the
+measurements behind each choice. The clips named there, "anime A" to "anime F" and "live A" ("live action" in the older
+documents), are private and not distributed; tables and scripts also use the short codes aa, am, md, ck and ab for
+anime A, B, D, E and F, and yo for live A. The Xiph clips crowd_run, park_joy and ducks_take_off are public.
 
 ## Requirements (Windows)
 
@@ -141,7 +150,7 @@ Chroma's bit weight in the quantizer follows it too: 0.14 with `--tune animation
 luma within +1% on every source).
 
 `--screen auto`, the default, opens palettes and IntraBC frame by frame where a picture is screen content or halftone
-(Angel Beats -8.20%, Flash -4.79%), and leaves regular video as it is. Sources that open it encode 1.12-1.18x slower;
+(anime F -8.20%, Flash -4.79%), and leaves regular video as it is. Sources that open it encode 1.12-1.18x slower;
 `--screen 0` turns it off.
 
 `--real-trellis 1` (the default) picks the trellis's levels by the bits the coder really writes for them, which also
@@ -163,7 +172,7 @@ PSNR-YUV -0.44%, SSIMULACRA2 -0.59%, no source worse than +0.07% ([the plan](doc
 `--near-opfl 1` turns on optical-flow refinement (`--opfl`) and offers every decided inter block NEAR_NEARMV with it,
 kept where the coder's rate and distortion say so. It is on by default, except under `--tune animation` and
 `--preset fast` (the user's ruling of 2026-11-28); `--near-opfl 0|1` on the command line wins. 120 frames 1080p q100-190,
-PSNR-YUV: 吉村 -0.98%, crowd_run -2.83%, park_joy -1.74%. One anime source measured worse with it (AIR +0.39% under
+PSNR-YUV: live A -0.98%, crowd_run -2.83%, park_joy -1.74%. One anime source measured worse with it (anime A +0.39% under
 `--tune animation`), so encode anime with `--tune animation`. `--tune film` and `--tune still` take it too (not measured).
 With `--skip-txfm 0` no block gets the offer (a stderr line counts them).
 `--interp-filter 1|2` are experiments, off by default (0, the default's bytes): `1` codes inter frames with the sharp
@@ -181,7 +190,7 @@ two of 8 and the better kept (`--gop-trial`). See [docs/design/2026-10-31-preset
 `--preset fast` is `--alt 0 --intra64-alt 0 --near-opfl 0` with chroma's bit weight raised to 0.185 (`--tune animation`) or 0.1,
 everything else the default's (on the first GPU the RD pass's share is `head`: each row goes to whichever side starts it
 first, the same bytes; `--device vulkan2` keeps 0), for a 1080p wall time at most v0.3.0's (its CPU time can be higher,
-AIR +18%) and luma no worse than v0.3.0's on any source
+anime A +18%) and luma no worse than v0.3.0's on any source
 ([the plan](docs/reports/2026-11-19-try-all-candidates-plan.md)). Options given on the command line win over either preset.
 
 A target size takes two runs over the same input:
@@ -226,6 +235,42 @@ libfdk-aac), which is not included either: libfdk-aac comes under its own licens
 with its MP4 writer replaced so it no longer uses MPEG's libisomediafile, and a fix to its
 loop-restoration parsing; see
 [gui/third_party/av2-tools/](gui/third_party/av2-tools/).
+
+## FAQ
+
+### What is AV2?
+
+AV2 (AOM Video 2) is the video codec that the Alliance for Open Media develops as the successor to AV1. Its reference
+software, AVM, reached v1.0.0 in 2026. CelV2 writes streams for that version; a later AV2 decoder may not play them.
+
+### How is CelV2 different from AVM (avmenc)?
+
+AVM is AOMedia's reference software, for research and testing. CelV2 is an independent encoder that uses the AVM library:
+
+| | CelV2 | AVM (avmenc) |
+|---|---|---|
+| Role | Independent, experimental encoder | AOMedia's reference encoder |
+| Motion search and mode decisions | Vulkan GPU, or the CPU with the same output | CPU |
+| Download | Windows zip: command line and GUI | Source code |
+| GUI | Yes (Japanese UI), and an AviUtl2 output plugin | No |
+
+### Can I play the files?
+
+Few players support AV2 yet. Two decoders read CelV2's streams: AVM's `avmdec` and VideoLAN's dav2d, upstream main from
+2026-11-16 (6eaca3c) or later. That dav2d version decodes a few `--preset fast` streams with wrong chroma and does not
+decode `--ref-slots 16` (off by default) correctly; `avmdec` decodes both. See [docs/dav2d/README.md](docs/dav2d/README.md).
+
+### Does it need a GPU?
+
+No. Without a Vulkan GPU it codes on the CPU, much more slowly, and gives the same bytes.
+
+### Should I use CelV2 or an AV1 encoder today?
+
+For the smallest files that play everywhere today, use a mature AV1 encoder such as SVT-AV1. CelV2 is for trying AV2 now.
+
+### What is the license?
+
+BSD 3-Clause Clear; see below for the parts that come from AVM.
 
 ## License
 

@@ -19,11 +19,11 @@ result, one more run (W7f), bytes by true distance in place of `lv.py`'s levels,
 **Updated 2026-11-06 from L0.** The gap is coefficient bytes at the same step. L1-L4 wait for F0, avm0c without its
 temporal filter: the replay needs those streams either way.
 
-**Updated 2026-11-06 from F0.** The filter is not the cause on Dragon Maid and Angel Beats: the tool is built on F0's
+**Updated 2026-11-06 from F0.** The filter is not the cause on anime D and anime F: the tool is built on F0's
 streams, L1 and L2 first. 128 blocks stay split in the replay.
 
 **Updated 2026-11-06 from L1 and L2.** Decisions are a quarter to a third of the gap, side bytes are closed, coefficients at
-the same modes are left. L3 and L4 go ahead, L5 and L6 are added to part the quantizer from the coder. AM's filter is its
+the same modes are left. L3 and L4 go ahead, L5 and L6 are added to part the quantizer from the coder. anime B's filter is its
 own 10%, outside the ladder.
 
 **Updated 2026-11-06 from L6.** The gap at the same modes is the levels in nonzero blocks: not the coder, not zeroing. The
@@ -37,18 +37,18 @@ That report concludes the gap is in search and decisions, not tools: every AVM t
 within +-1% on avmenc. Which decisions cost how much is not known.
 
 **From earlier measurements:**
-- avmenc with CelV2's tools, cpu-used 0, against CelV2 (33 frames, d656bb6): AM +32.7%, Dragon Maid
-  +60.1%, 吉村 -11.8% (CelV2 smaller).
-- With CelV2 against SVT-AV1 preset 0 (120 frames: AM +29.6%, Dragon Maid +64.1%, 吉村 +58.2%), that
-  puts avmenc cpu-used 0 near SVT on anime (AM about -2%, Dragon Maid about +3%) and far behind on
-  吉村 (about +79%).
+- avmenc with CelV2's tools, cpu-used 0, against CelV2 (33 frames, d656bb6): anime B +32.7%, anime D
+  +60.1%, live A -11.8% (CelV2 smaller).
+- With CelV2 against SVT-AV1 preset 0 (120 frames: anime B +29.6%, anime D +64.1%, live A +58.2%), that
+  puts avmenc cpu-used 0 near SVT on anime (anime B about -2%, anime D about +3%) and far behind on
+  live A (about +79%).
 - This is an estimate only: different frame counts, CelV2 versions and avmenc tool sets.
 - If it holds, imitating avmenc explains the anime gap but only reaches AV1 there; live action needs
   CelV2's own search widened.
 
 **Already widened:**
 - the RD pass's every intra mode (`--rd-intra`, -0.18%, in `--preset max`);
-- the ME reach (3 to 5 pyramid levels: Dragon Maid -10.0%, Angel Beats -5.1%);
+- the ME reach (3 to 5 pyramid levels: anime D -10.0%, anime F -5.1%);
 - the GOP trial (mixed stretches -2.0 to -2.4%).
 
 **Planned, never done:** `--preset max` stages 2 (decisions by the real coding cost) and 3 (wider
@@ -56,7 +56,7 @@ candidates).
 
 ## Stage 1: is avmenc a target?
 
-- **Sources:** the eight 1080p sources (`g_air`, `g_md`, `g_am30`, `g_ck`, `g_ab` (720p), `g_yo`,
+- **Sources:** the eight 1080p sources (`g_aa`, `g_md`, `g_am30`, `g_ck`, `g_ab` (720p), `g_yo`,
   `g_cr`, `g_pa` in
   `scratchpad\me\tmp\`,
   a temporary folder: copy them somewhere stable first), the first 33 frames.
@@ -80,17 +80,17 @@ in a real video.
   avmenc cpu-used 0 with CelV2's tools against CelV2: coefficient bytes -36 to -82%, everything else
   -40 to +33%. avmenc's larger key frame flatters this.
 - **Search depth, the first suspect (stage 2):** avmenc's cpu-used 6 and 0 code nearly the same qindex per
-  frame, and 0 is about -12 to -34% on the whole clip. cpu-used 6 against CelV2 is -0.4 to -16.8% on Dragon
-  Maid, AM, Angel Beats, crowd_run and park_joy (piecewise-linear BD-rate; the first range is a ratio
+  frame, and 0 is about -12 to -34% on the whole clip. cpu-used 6 against CelV2 is -0.4 to -16.8% on anime D
+  , anime B, anime F, crowd_run and park_joy (piecewise-linear BD-rate; the first range is a ratio
   of two of them, so an approximation).
 - **Structure, the second suspect (here):** every other encoder runs a longer pyramid.
 
   | Encoder | Top of the pyramid every | Anchors in 33 frames | Anchors' share of the bytes (q130, q160) |
   |---|---|---|---|
-  | CelV2 | 8 frames, nearly always | 4 (Angel Beats 6, Dragon Maid 3) | 15-58% |
+  | CelV2 | 8 frames, nearly always | 4 (anime F 6, anime D 3) | 15-58% |
   | avmenc cpu-used 0 | about 16 | 2 | 5-32% |
-  | libaom cpu-used 0 (crf 44) | 16-32 | 1-2 (Angel Beats 3) | not counted |
-  | SVT-AV1 preset 0 (crf 44) | 32 | 1 (AM 2) | not counted |
+  | libaom cpu-used 0 (crf 44) | 16-32 | 1-2 (anime F 3) | not counted |
+  | SVT-AV1 preset 0 (crf 44) | 32 | 1 (anime B 2) | not counted |
 
   Each CelV2 anchor is predicted from the past only. On crowd_run with the key frames level (35.9 and 35.5
   dB, about 210 KB), CelV2's first anchor takes 255 KB, more than the key frame, and avmenc's 105 KB. SVT-AV1
@@ -100,9 +100,9 @@ in a real video.
 
 **Against it.** All measured before the 5-level motion search (2026-11-02), so at +-52 pixels of reach:
 - 2026-10-28, 120 frames: 16 frames, live action -13.5% against 8 frames' -9.3%, anime A +11.3% against -3.3%.
-- 2026-10-30, 120 frames, 16 frames everywhere: kaguya -9.9%, live action -2.6%, AIR +10.8%, AM +6.8%, Dragon
-  Maid +5.1%, the fast Xiph clips +5.4 to +8.8% (chunk_coder.cpp, docs/design/2026-10-30-tunes.md).
-- 2026-10-30, mixed AM / Angel Beats stretches: `--bframes 7` -4.44 / -1.86% against the tune's 16-frame choice.
+- 2026-10-30, 120 frames, 16 frames everywhere: anime C -9.9%, live action -2.6%, anime A +10.8%, anime B +6.8%, anime D
+  +5.1%, the fast Xiph clips +5.4 to +8.8% (chunk_coder.cpp, docs/design/2026-10-30-tunes.md).
+- 2026-10-30, mixed anime B / anime F stretches: `--bframes 7` -4.44 / -1.86% against the tune's 16-frame choice.
 
 The "16-frame mini-GOP" row in docs/design/tried-not-kept.md waits on per-frame qindex from reference use.
 That has held since `--tplq 3` (2026-11-02), and no re-measurement is on record. Nor is any run over 16
@@ -125,7 +125,7 @@ animation`, `--refs 7`). `--bframes 15` is needed since live action has no tune.
 - **Time:** about an hour on one process (five settings' worth of runs, about 30 s an encode), less in
   parallel. Load does not matter for the BD-rates, only for the time column.
 
-**Reading it, on the mean of crowd_run, park_joy, AM and Angel Beats, the moving sources the earlier runs
+**Reading it, on the mean of crowd_run, park_joy, anime B and anime F, the moving sources the earlier runs
 lost on, at the best of G1-G3:**
 - **-3% or better:** the length is a cause. Then G4, 32 frames: `--bframes` past 15 and a sixth level, a
   small measurement build. The result goes to the design session, which writes how to choose the length:
@@ -156,7 +156,7 @@ bytes are unchanged.
 
 - Each switch on its own, then all together, on the eight sources (33 frames), with the time each
   costs.
-- On live action (吉村), where avmenc is no target, this is the main tool.
+- On live action (live A), where avmenc is no target, this is the main tool.
 - A switch that gains much becomes a candidate for `--preset max` or the default, each by its own
   spec.
 - **Order of those still to build:** W7, W6, W2, then W1, W4, W5. W7 is the smallest and has the most
@@ -173,12 +173,12 @@ q130; no coefficient: the area of inter blocks with none; a few percent off, see
 | crowd_run, 8 frames at distance 2 | 35.0 / 35.1 | 138 / 127 | 531 / 346 kB | 381 / 161 kB | 51 / 76% |
 | crowd_run, 15 leaves | 34.5 / 34.7 | 146 / 130 | 433 / 296 kB | 243 / 95 kB | 71 / 88% |
 | park_joy, distance 2 | 36.0 / 35.9 | 138 / 127 | 528 / 363 kB | 449 / 248 kB | 58 / 73% |
-| AM, distance 2 | 42.3 / 42.3 | 138 / 127 | 48 / 33 kB | 32 / 15 kB | 40 / 63% |
-| AM, leaves | 42.1 / 42.1 | 146 / 130 | 31 / 24 kB | 17 / 10 kB | 57 / 73% |
+| anime B, distance 2 | 42.3 / 42.3 | 138 / 127 | 48 / 33 kB | 32 / 15 kB | 40 / 63% |
+| anime B, leaves | 42.1 / 42.1 | 146 / 130 | 31 / 24 kB | 17 / 10 kB | 57 / 73% |
 
 avmenc's quantizer is finer by 11-16, and it leaves 15-25 points more area without a coefficient, for about
 half the coefficient bytes. In CelV2 the symbols of small levels (`read_coeffs_reverse_2d`) are 42-48% of the
-bits on crowd_run and AM at q130, in avmenc 22-28%. **Not proven:** avmenc's references are better, its key
+bits on crowd_run and anime B at q130, in avmenc 22-28%. **Not proven:** avmenc's references are better, its key
 frame about 2.5 dB above CelV2's on crowd_run, and that alone makes residual less needed. W3 points the same way
 (its choice is best with the bits at x2).
 
@@ -225,11 +225,11 @@ readings, so it came back to design.
 | W7a x1, x2, x4 | -0.37, +2.14, +7.99% | |
 | W7b | -0.24% | |
 | W7c x1, x2 | +0.11, +0.32% | with W7a: -0.00, +0.42% |
-| **W7a + b** | **-0.80%** | Angel Beats -3.44, AM -1.45, chika -1.13, 吉村 +0.21, crowd_run +0.00; 120 frames, the moving four: -1.01% |
-| W7a + b, `--bq` 8, 0 | -0.38, +3.02% | chika -3.41, -3.55; AM +2.52, +11.18 |
+| **W7a + b** | **-0.80%** | anime F -3.44, anime B -1.45, anime E -1.13, live A +0.21, crowd_run +0.00; 120 frames, the moving four: -1.01% |
+| W7a + b, `--bq` 8, 0 | -0.38, +3.02% | anime E -3.41, -3.55; anime B +2.52, +11.18 |
 | W7a + b, G1 step 4 | +4.14% against G0 | the moving four, 120 frames |
 
-**Levels by true distance.** `lv.py` buckets by display order. After a cut the pyramid is shifted, so Angel Beats'
+**Levels by true distance.** `lv.py` buckets by display order. After a cut the pyramid is shifted, so anime F'
 "L1" held its key frame at frame 3 (190 kB), the anchor at 11 (90 kB) and the mids: its "406 against 89 kB" is not a
 leaf gap. `truelv2.py` and `truelv3.py` (celv2-bench\gapstreams) take a frame's distance from the coding order. Reports
 use them from now on. The rows of the table above move by a few percent; its reading stands.
@@ -238,26 +238,26 @@ use them from now on. The rows of the table above move by a few percent; its rea
 |---|---|---|---|
 | crowd_run | 1104 / 1177 | 1540 / 1407 / 892 | 59 / 69 / 83% |
 | park_joy | 857 / 1081 | 1490 / 1367 / 953 | 61 / 68 / 79% |
-| AM | 287 / 249 | 143 / 123 / 79 | 48 / 53 / 70% |
-| Angel Beats | 313 / 234 | 241 / 231 / 130 | 35 / 35 / 59% |
-| Dragon Maid | 58 / 75 | 161 / 157 / 89 | 99 / 99 / 99% |
-| chika | 126 / 144 | 43 / 41 / 22 | 95 / 96 / 99% |
-| 吉村 | 231 / 306 | 63 / 59 / 36 | 91 / 93 / 97% |
-| AIR | 43 / 107 | 7.3 / 7.1 / 3.7 | 98 / 98 / 100% |
+| anime B | 287 / 249 | 143 / 123 / 79 | 48 / 53 / 70% |
+| anime F | 313 / 234 | 241 / 231 / 130 | 35 / 35 / 59% |
+| anime D | 58 / 75 | 161 / 157 / 89 | 99 / 99 / 99% |
+| anime E | 126 / 144 | 43 / 41 / 22 | 95 / 96 / 99% |
+| live A | 231 / 306 | 63 / 59 / 36 | 91 / 93 / 97% |
+| anime A | 43 / 107 | 7.3 / 7.1 / 3.7 | 98 / 98 / 100% |
 
-- **Where the gap is:** below the anchors, CelV2 spends 1.6-2.0 times avm0c's bytes at q130 and 1.8-2.3 at q160 (AIR's
+- **Where the gap is:** below the anchors, CelV2 spends 1.6-2.0 times avm0c's bytes at q130 and 1.8-2.3 at q160 (anime A's
   2 kB aside) on every source, with a coarser quantizer (leaves q146 against q130). Key frames and anchors together are
-  within about a third either way, AIR aside. Same base qindex, not the same quality: at q130 whole clips are within
-  0.4 dB, Angel Beats 0.54 dB in CelV2's favour; at q160 crowd_run is 0.64 dB behind.
+  within about a third either way, anime A aside. Same base qindex, not the same quality: at q130 whole clips are within
+  0.4 dB, anime F 0.54 dB in CelV2's favour; at q160 crowd_run is 0.64 dB behind.
 - **Zeroing is not the cause.** On crowd_run W7 moves the area from 59 to 69% and takes 8.6% of those bytes, for a
   BD-rate of +0.00%: what it drops was worth about what it cost. Two fifths of the area gap, a fifth of the byte gap, no
   gain. x2 and x4 lose nearly everywhere. So most of the residual is needed, given CelV2's prediction.
 - **Decided:**
-  - W7a + b is a default candidate, below the 1% bar but wanted: Angel Beats and AM are avmenc's targets. Its time
+  - W7a + b is a default candidate, below the 1% bar but wanted: anime F and anime B are avmenc's targets. Its time
     (1.3-2.4x) is the reruns, not the idea: its spec does both in one trellis pass, a path starting at any position,
     all zero as one more end. Written: 2026-11-06-rd-zeroing-design.md.
-  - W7c off, W7d not built, `--bq` stays 16, each a row in tried-not-kept. chika's -3.4% at `--bq` 8 and 0 goes in the
-    report as a lead for its own look: AM's +11% rules out a change for all.
+  - W7c off, W7d not built, `--bq` stays 16, each a row in tried-not-kept. anime E's -3.4% at `--bq` 8 and 0 goes in the
+    report as a lead for its own look: anime B's +11% rules out a change for all.
   - The "16-frame mini-GOP" row stands: G1 with W7a + b is +4.14% against G0, W7's own -1.01% included.
 
 **W7f, one more run.** avmenc's leaf is a fine quantizer with few coefficients. The runs so far were not that point: x2
@@ -273,7 +273,7 @@ coefficients are worth more. Next: prediction and references, by L0, then L2.
 
 **Without W1 and W4** (33 frames, against off; time under load):
 
-| Run | AIR | DM | AM | chika | AB | 吉村 | cr | pa | Mean | Time |
+| Run | anime A | DM | anime B | anime E | AB | live A | cr | pa | Mean | Time |
 |---|---|---|---|---|---|---|---|---|---|---|
 | W2, 3, 5, 6 | -4.38 | -3.68 | -4.43 | -3.97 | -8.02 | -3.30 | -1.92 | -2.30 | -4.00 | 25.88x |
 | + W7a + b | -3.81 | -3.90 | -6.27 | -4.58 | -10.99 | -4.45 | -2.04 | -2.95 | **-4.87** | 37.17x |
@@ -284,15 +284,15 @@ coefficients are worth more. Next: prediction and references, by L0, then L2.
   |---|---|---|---|
   | W3 | -2.93% | 4.76x | `--preset max` has it |
   | W7a + b | -0.80%, +0.87 points on the row above | to measure in one pass | default candidate, spec written |
-  | G5 | 吉村 -5.60% | none | default for no tune; anime without a tune still to measure |
+  | G5 | live A -5.60% | none | default for no tune; anime without a tune still to measure |
   | W5, W2, W6 on W3 | -0.37, -0.68, -0.15 points; together -1.07 | 2.5x, 5.3x, 1.9x; together 5.4x | no spec yet |
 
-- W2, W5, W6: under the bar one at a time, and W2's gain is nearly all Angel Beats. Their specs wait for L0 and L2: if
+- W2, W5, W6: under the bar one at a time, and W2's gain is nearly all anime F. Their specs wait for L0 and L2: if
   the gap is prediction, W2's search belongs in the GPU candidates, not on the CPU.
-- Against the about -27% that Dragon Maid and Angel Beats need, every W together is -3.90 and -10.99%. CelV2's own
+- Against the about -27% that anime D and anime F need, every W together is -3.90 and -10.99%. CelV2's own
   search does not reach avmenc: stage 3 opens.
 
-**W4 loses on every plane** (Y / U / V: AM +23.50 / +39.15 / +33.13, Angel Beats +5.11 / +5.93 / +7.27, crowd_run
+**W4 loses on every plane** (Y / U / V: anime B +23.50 / +39.15 / +33.13, anime F +5.11 / +5.93 / +7.27, crowd_run
 +6.25 / +5.70 / +6.56). Bits moved to chroma would gain there, so the decisions themselves are worse. From reading
 rd_pass.cpp, not measured: chroma is charged only on blocks of 8 or more on both sides, so an 8x8 pays for it and its
 four 4x4s do not, and intra blocks pay with the luma mode and no CfL, where the coder searches its own. Both shift the
@@ -301,9 +301,9 @@ the report as the likely cause, and any future chroma in the pass starts by remo
 
 ### G5: the mini-GOP without a tune
 
-吉村 gained -6.2 to -6.7% in G1 since no tune means 8 frames, and it reaches 16 only under `--tune film`, which
-also turns on `--deltaq` and `--grain`. Run `--bframes 15 --gop-still 0.7` alone against G0 on 吉村, crowd_run and
-park_joy, 120 frames, q100-190 (about 15 minutes in parallel). If 吉村 keeps most of the gain and the other two
+live A gained -6.2 to -6.7% in G1 since no tune means 8 frames, and it reaches 16 only under `--tune film`, which
+also turns on `--deltaq` and `--grain`. Run `--bframes 15 --gop-still 0.7` alone against G0 on live A, crowd_run and
+park_joy, 120 frames, q100-190 (about 15 minutes in parallel). If live A keeps most of the gain and the other two
 stay within +0.2% (the rule left them at 8 frames on 2026-10-30), it goes in the ranked list as a default for
 no tune. No new code.
 
@@ -312,17 +312,17 @@ no tune. No new code.
 **When:** with every W on, CelV2 still 10% or more larger than avmenc cpu-used 0 on an anime source
 where avmenc is level with AV1. The rest is then in decision rules or allocation, not candidates.
 
-**2026-11-06:** Dragon Maid and Angel Beats would need about -27% to fall under that (avm0c -33.66%). The best so far
-is W2 + W3: mean -3.61%, Angel Beats -7.85%. So stage 3 opens when the run without W1 and W4 lands, unless it reaches
+**2026-11-06:** anime D and anime F would need about -27% to fall under that (avm0c -33.66%). The best so far
+is W2 + W3: mean -3.61%, anime F -7.85%. So stage 3 opens when the run without W1 and W4 lands, unless it reaches
 that. **L0 alone first:** the frame list only, no `ImportEngine`. It says whether the frames below the anchors at
 1.6-2.3 times avmenc's bytes come from its frame order, references and qindex. The qindex alone has been tried
 (tried-not-kept: `--bq 8 --mq -8 --aq -8`, keyframe offsets; G1's avmenc-like mids), so L0 may well gain little, and it
-then points at L2. It also covers Angel Beats' cut: CelV2 codes a key frame at frame 3 (190 kB, a third of the clip),
-avmenc none. Read L0, then decide L1-L4 here. Opened 2026-11-06: every W that helps together is -4.87%, Dragon Maid
--3.90, Angel Beats -10.99.
+then points at L2. It also covers anime F' cut: CelV2 codes a key frame at frame 3 (190 kB, a third of the clip),
+avmenc none. Read L0, then decide L1-L4 here. Opened 2026-11-06: every W that helps together is -4.87%, anime D
+-3.90, anime F -10.99.
 
 **L0's result** (ad879d3; docs/reports/2026-11-04-av1-gap-breakdown.md). Against avm0c on the same frames: +22.63 to
-+79.87%, AIR -0.80%. avmenc's frames cost CelV2 on every source, so frame order, references and qindex do not explain the
++79.87%, anime A -0.80%. avmenc's frames cost CelV2 on every source, so frame order, references and qindex do not explain the
 gap, unless the temporal filter below changes that.
 
 **Where the bytes go on the same leaves** (q130, the same frames, L0 / avm0c, kB; `l0cmp.py`, shared note
@@ -331,14 +331,14 @@ l0-leaves-2026-11-06.txt):
 | Source | Coefficients | End of block | All else | Inter area with no coefficient | Intra area |
 |---|---|---|---|---|---|
 | crowd_run | 627 / 90 | 78 / 19 | 225 / 187 | 47 / 88% | 0.1 / 0.4% |
-| AM | 39.5 / 7.9 | 10.2 / 2.4 | 25.1 / 13.4 | 44 / 74% | 0.8 / 1.0% |
-| Angel Beats | 113 / 31 | 9.6 / 6.1 | 24.8 / 23.4 | 38 / 48% | 2.1 / 26.6% |
-| Dragon Maid | 39.0 / 16.5 | 5.7 / 2.7 | 26.5 / 18.5 | 98 / 75% | 0.1 / 24.3% |
+| anime B | 39.5 / 7.9 | 10.2 / 2.4 | 25.1 / 13.4 | 44 / 74% | 0.8 / 1.0% |
+| anime F | 113 / 31 | 9.6 / 6.1 | 24.8 / 23.4 | 38 / 48% | 2.1 / 26.6% |
+| anime D | 39.0 / 16.5 | 5.7 / 2.7 | 26.5 / 18.5 | 98 / 75% | 0.1 / 24.3% |
 
 - **The step is the same.** Read from the streams (`gq.c`): avm0c has TCQ on every frame, no quantizer matrices, no DC or
   chroma deltas, delta q on key frames only. So "coarser than its qindex suggests" is not the quantizer.
 - **Coefficients and ends of block are 76-98% of the byte gap.** Partitions, modes and MVs cost about the same on
-  crowd_run and Angel Beats, 1.4-1.9 times on Dragon Maid and AM.
+  crowd_run and anime F, 1.4-1.9 times on anime D and anime B.
 - **crowd_run's blocks outside skip mode:** 4% of CelV2's area has no coefficient, 77% of avmenc's. avmenc leaves most of
   its residual out and loses only 1.6 dB. W7 shows CelV2 cannot: x2 and x4 lose. So avmenc's prediction must be closer to
   the source where it drops the residual, by this table's bytes and W7's result together.
@@ -346,24 +346,24 @@ l0-leaves-2026-11-06.txt):
   reference carries two frames' noise in its residual, from a filtered one about one frame's. Half the residual energy would
   make zeroing cheap in avmenc and dear in CelV2, and it would look like this table. It fits crowd_run and park_joy better
   than clean anime, so it may not be all of it. Tried-not-kept has temporal filtering twice, in CelV2's own structure.
-- **A second lead:** a quarter of the leaf area is intra in avm0c on Dragon Maid and Angel Beats, under 3% in CelV2.
+- **A second lead:** a quarter of the leaf area is intra in avm0c on anime D and anime F, under 3% in CelV2.
 
 **Decided: L1-L4 are not built yet. F0 first.** CelV2 replays against the unfiltered source, so decisions taken on filtered
 frames would not transfer: the replay needs these streams whatever they show.
-- **F0:** avm0c's settings plus `--arnr-strength=0 --enable-keyframe-filtering=0`, on Dragon Maid, Angel Beats, AM and
+- **F0:** avm0c's settings plus `--arnr-strength=0 --enable-keyframe-filtering=0`, on anime D, anime F, anime B and
   crowd_run, q100-190. 16 streams, about 3 hours in parallel, in the background beside other work (no timing runs meanwhile).
 - Then: their frame lists through `X_L0`, and the same tables (`l0_cls`, `l0cmp.py`).
-- **Reading**, on L0 against avmenc, filter off beside filter on, Dragon Maid and Angel Beats first:
+- **Reading**, on L0 against avmenc, filter off beside filter on, anime D and anime F first:
   - Under half the gap left: the filter is the main cause. L1-L4 are not built. A spec for filtered references, its
     tried-not-kept rows reopened: their trigger was a structure where more frames use one anchor.
   - Over three quarters left: the gap is decisions inside the frame. Build the tool on F0's streams, L1 and L2 first. L3
     and L4 only if L2 leaves a gap.
   - Between: back here with the tables.
 
-**F0's result** (69cee4f, fca792a): 99% of L0's gap stays on Dragon Maid, 94% on Angel Beats. Over three quarters: the tool
-on F0's streams, L1 and L2 first. AM came later: 58% left, "between", read below.
+**F0's result** (69cee4f, fca792a): 99% of L0's gap stays on anime D, 94% on anime F. Over three quarters: the tool
+on F0's streams, L1 and L2 first. anime B came later: 58% left, "between", read below.
 
-**128 blocks, now that they are 85, 48, 42% of F0's leaf area** (Dragon Maid, Angel Beats, AM, q130). The replay still
+**128 blocks, now that they are 85, 48, 42% of F0's leaf area** (anime D, anime F, anime B, q130). The replay still
 splits them, for these reasons:
 - **Nothing is lost in the coefficients.** A 128 block's transforms are 64x64 units, and it cannot split them. Four unsplit
   64x64s with its mode and MV have the same prediction and the same transforms.
@@ -377,19 +377,19 @@ Also different in a split, and left in L4's remainder: the deblocking of edges i
 mode CelV2 cannot copy.
 
 **F64, what 128 blocks are worth, measured apart.** The only number so far is at 16K, and tried-not-kept reopens on a source
-with large flat or still areas, which Dragon Maid is.
+with large flat or still areas, which anime D is.
 - **Only if needed:** the split's side bytes measured at q130 are +0.9, +0.5, +1.1 kB, about 0.5, 0.1, 0.3% of F0's bytes,
   a tenth of the estimate above. A split stream is one a 64 cap allows, so F64 can only reach +1% if the split does. `side.py`
-  on q100, q160, q190 first: under 1% of F0's bytes at all four points on Dragon Maid and Angel Beats, F64 is not run, and those
+  on q100, q160, q190 first: under 1% of F0's bytes at all four points on anime D and anime F, F64 is not run, and those
   numbers go in tried-not-kept's row.
-- F0's settings plus `--max-partition-size=64`, Dragon Maid and Angel Beats, q100-190. Eight streams in the background,
+- F0's settings plus `--max-partition-size=64`, anime D and anime F, q100-190. Eight streams in the background,
   after F0's last streams and the speed runs of the zeroing spec, beside the tool's work. The streams are not replayed.
 - **Reading,** BD-rate of F64 against F0:
   - Under +1% on both: 128 blocks are not a lead. The numbers go in tried-not-kept's row.
   - +1% or more on either: that number is 128 blocks' share of the gap, and it comes back here for a spec. It starts from
     the merge the intra gap spec describes for inter frames, and from why `compose_sb()`'s test came out 30% larger.
 
-**L1 and L2's result** (e545fbd; L2 against F0 +30.16, +53.38, +13.07, Dragon Maid, Angel Beats, AM). L2 leaves a gap, so L3
+**L1 and L2's result** (e545fbd; L2 against F0 +30.16, +53.38, +13.07, anime D, anime F, anime B). L2 leaves a gap, so L3
 and L4 are built. At the same modes, at q130: coefficients and ends of block 172.9 / 104.4, 531.0 / 281.2, 472.2 / 273.4 kB
 at +1.86, +1.38, +1.06 dB, and blocks with no coefficient at the leaves 66 / 68, 31 / 49, 40 / 74%. So what is left looks like
 the quantizer or the coder, and L4's remainder would not tell them apart. Hence two more levels below, and these changes
@@ -413,13 +413,13 @@ from L3 on:
   zeroing, closed on CelV2's own modes.
 - **L6o against L6:** the filters.
 
-**AM's filter** (F0 against avm0c +10.15%; L0's gap +31.44 to +18.11, 58% left). "Between", so read here:
+**anime B's filter** (F0 against avm0c +10.15%; L0's gap +31.44 to +18.11, 58% left). "Between", so read here:
 - **The ladder stays on F0.** The filter's share stays a separate row of the report, outside the levels. L1 and L2's results
   stand: they compare with F0, so they say nothing on it.
 - **No filter spec yet.** Tried-not-kept has it twice, `--tune animation` already filters the key frame, and one source does
   not show which half of avmenc's filter this is. crowd_run's F0 comes first.
-- **F1 and F2:** AM, q100-190, F0's settings with only `--arnr-strength=0` (key frame filter on), then only
-  `--enable-keyframe-filtering=0` (anchors filtered). Eight streams in the background, after the speed runs. Also L0 on AM
+- **F1 and F2:** anime B, q100-190, F0's settings with only `--arnr-strength=0` (key frame filter on), then only
+  `--enable-keyframe-filtering=0` (anchors filtered). Eight streams in the background, after the speed runs. Also L0 on anime B
   with `--key-filter 0`, four quick streams, for what CelV2's own key filter gives in avmenc's frames.
 - **Reading:**
   - The key frame's half: compare it with CelV2's filter of the 2 frames after it against avmenc's wider one. Back here.
@@ -427,7 +427,7 @@ from L3 on:
     try filtered anchors on it.
   - Neither alone, or under 3% each: the row stays, no spec.
 
-**F1, F2's result (6033113): the key frame's half gets no spec.** The report's -8.3% read frame by frame from the streams (AM, PSNR-Y; key-frame-2026-11-07.txt in the shared notes):
+**F1, F2's result (6033113): the key frame's half gets no spec.** The report's -8.3% read frame by frame from the streams (anime B, PSNR-Y; key-frame-2026-11-07.txt in the shared notes):
 
 | q130 | First unit | Frame 0 | Frames 1-32 |
 |---|---|---|---|
@@ -437,7 +437,7 @@ from L3 on:
 | CelV2, `--key-filter 1` | 68.8 kB | 41.94 dB | 42.12 dB |
 
 - **The filter cures an excess CelV2 does not have.** Without it avmenc's frame 0 stands 2.9 to 8.8 dB above the rest over q100-190; with it 0.4 to 1.7 dB. The frames after it do not miss those dB. CelV2's stands -1.1 to +2.6 dB
-  above the rest without any filter, so there is little to take off: at q130 it is at avm0c's PSNR for 56% of the bytes. So AM's +10.15 is mostly F0's key frame, not a part of CelV2's gap. The row stays in the report, read this way.
+  above the rest without any filter, so there is little to take off: at q130 it is at avm0c's PSNR for 56% of the bytes. So anime B's +10.15 is mostly F0's key frame, not a part of CelV2's gap. The row stays in the report, read this way.
 - **-8.3% is a 33-frame number.** Frames 17-32 alone: -2.66%. Repeating them, an extrapolation for one scene: -4.9% at 129 frames, -3.3% at 513.
 - **What is left is the first anchor,** -16% in avmenc, -0.8% from CelV2's 2 frames, and it does not last: the second anchor -2.4%. Up to 7 frames lost +1.04%. 12 frames are not run: they need reading ahead past `bframes + 2`, for this one chance.
 - **crowd_run's F0:** if F0 against avm0c passes 3%, compare frame 0's height above the rest in F0 and in CelV2. CelV2's within 3 dB at all four points: no spec. Otherwise back here.
@@ -447,7 +447,7 @@ against F0 +0.55, +1.04, +0.33, every frame bit for bit F0's. By the reading: no
 - **The split was wrong for L6.** "Same prediction" above does not hold at that level: BAWP's template and the deblocking inside
   a 128 block do not survive a split (L6 split +1.92, +40.75, +38.73). L4 to L6 are read with whole 128 blocks.
 - **F64 stays queued:** split side bytes pass 1% at q160 and q190 (up to 2.36%).
-- **`--key-filter` is a no-op under `X_L0`,** so AM's L0 with `--key-filter 0` above is the same stream: not run. For the key
+- **`--key-filter` is a no-op under `X_L0`,** so anime B's L0 with `--key-filter 0` above is the same stream: not run. For the key
   filter's part, L0 needs the filter first.
 
 **One tile as a fix, T1.** `l2t`'s -1.30 to -2.40% is a lead of its own, and the row workers may have made the second tile

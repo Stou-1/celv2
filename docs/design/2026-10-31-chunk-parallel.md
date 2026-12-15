@@ -9,7 +9,7 @@ Without a target size the bytes are those of one worker (tests: 1 / 2 / 4 worker
 a scene longer than `--chunk-memory`, `--frames` ending inside a scene, `--preset max`).
 
 Memory is capped at 80% of the installed RAM (`--memory-limit`), from a model of measured peaks
-(AM 120 frames, `--refs 7`, peak private bytes):
+(anime B 120 frames, `--refs 7`, peak private bytes):
 
 | | default | `--parallel-b 0` |
 |---|---|---|
@@ -31,8 +31,8 @@ measure it), the last chunk is coded last and re-coded when the file is over. Me
 
 | | in chunks | in order |
 |---|---|---|
-| 600-frame mixed anime | 83-99.9%, retries in 7 of 12, AIR -1.90 / -1.13 dB at q100 / q130 | 95.7-99.2%, no retries, within -0.15 to +0.14 dB |
-| 120-frame clips | 30-99.1% (吉村 q100 30%, crowd_run q100 52%) | 86-99.6% |
+| 600-frame mixed anime | 83-99.9%, retries in 7 of 12, anime A -1.90 / -1.13 dB at q100 / q130 | 95.7-99.2%, no retries, within -0.15 to +0.14 dB |
+| 120-frame clips | 30-99.1% (live A q100 30%, crowd_run q100 52%) | 86-99.6% |
 
 Aiming at 99% or 99.5% instead of 98% did not change that. The fitted step and each chunk's start
 mix up scene-to-scene differences with the qindex's effect. So with a target size `--workers auto`

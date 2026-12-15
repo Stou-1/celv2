@@ -448,7 +448,7 @@ void Pipeline::collect(DecisionMap& dm, RowGate& gate, const Frame420& src, cons
   p.psy = cfg_.psy_rd, p.map = map, p.psy_lines = cfg_.psy_lines, p.trellis = cfg_.psy_trellis;
   p.screen = screen, p.ibc = ibc;
   // The side prices, and the weight of a bit swept with them (33 frames, 8 sources, BD-rate YUV / Y against
-  // the constants at 0.025: 0.025 -0.70 / -0.43%, 0.03 -0.98 / -0.36%; 0.035 on 4 of them: chika Y +1.42%). Re-swept
+  // the constants at 0.025: 0.025 -0.70 / -0.43%, 0.03 -0.98 / -0.36%; 0.035 on 4 of them: anime E Y +1.42%). Re-swept
   // with 8x4 / 4x8 priced as coded (against a9d5670): 0.025 +0.35 / -0.02%, 0.03 -0.02 / -0.05%, 0.035 +0.28 / +0.39%.
   if (side) p.side = side;
   p.bit_weight = rd_bit_weight(side != nullptr);
@@ -461,8 +461,8 @@ void Pipeline::collect(DecisionMap& dm, RowGate& gate, const Frame420& src, cons
   if (const char* e = std::getenv("X_RDB")) p.block_bits = std::atof(e);
   // --rd-chroma's weights (X_UV=1 on t1/w4-chroma), swept with all parts (33 frames, 8 sources, BD-rate YUV / worst Y
   // against 44ad1d3): X_UVD 1
-  // -0.52% / Angel Beats +2.20%, 0.5 -0.67 / +1.32%, 0.35 -0.63 / +0.87% (120 frames -1.28 / chika +0.39%), 2 +0.65 /
-  // AM +7.03%; the chroma bit weight 0.025 / 0.035 within 0.15% of the pass's own (docs/reports/2026-11-16-w4-chroma.md).
+  // -0.52% / anime F +2.20%, 0.5 -0.67 / +1.32%, 0.35 -0.63 / +0.87% (120 frames -1.28 / anime E +0.39%), 2 +0.65 /
+  // anime B +7.03%; the chroma bit weight 0.025 / 0.035 within 0.15% of the pass's own (docs/reports/2026-11-16-w4-chroma.md).
   // Merge step 3, 120 frames against step 2, YUV / Y / SSIMULACRA2: 0.35 -1.127 / -0.282 / -1.567%, 0.5 -1.318 / -0.315 /
   // -2.036% (taken), 0.35 with the pass's weight 0.025 -1.163 / -0.526 / -1.311%.
   p.uv_d = std::getenv("X_UVD") ? std::atof(std::getenv("X_UVD")) : 0.5;

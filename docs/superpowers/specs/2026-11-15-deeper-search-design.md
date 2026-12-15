@@ -11,7 +11,7 @@ Companion of 2026-11-15-decision-diff-design.md (diagnosis B), whose result orde
 
 1. **More candidates alone gain little; the price decides.** Stage 2 (docs/reports/2026-11-04-av1-gap-breakdown.md,
    33 frames, 8 sources, PSNR-Y, before the side prices of a9d5670): each reference's best MV (W1) +0.45% at
-   1.47x; a full search of 64 pel (W2) -0.69% at 21x (Angel Beats -4.58%); every transform type (W5) -0.25% at
+   1.47x; a full search of 64 pel (W2) -0.69% at 21x (anime F -4.58%); every transform type (W5) -0.25% at
    2.5x; every pair (W6) -0.15% at 1.8x. Real cost for the trees (W3) alone -2.93%, and on top of it W2 added
    0.68 points, W5 0.37, W6 0.15. `--preset max` moves +1.8 to -2.3% at 2x.
 2. **Part of that price is in since.** Side information from the frame's CDFs (a9d5670): YUV -1.04% at 120
@@ -139,7 +139,7 @@ by kind). BD-rate is YUV 6:1:1 unless said.
 
 - **What**: the engine's search reaches further (64 pel at the coarse level instead of 8 a level), keeps
   several MVs a reference, ranks them by SATD plus side bits, and only the best few go to the TCQ slots.
-- **Gain**: W2's ceiling: -0.69% mean, Angel Beats -4.58%; 0.68 points on W3 (measured, the CPU way).
+- **Gain**: W2's ceiling: -0.69% mean, anime F -4.58%; 0.68 points on W3 (measured, the CPU way).
 - **Cost**: GPU: the ME kernel, not measured for this reach. CPU: none.
 - **Depends on**: B's kind m beyond 8 pel, and B's ceiling run with `CELV2_WIDE=2`.
 - **Gate**: that run on md and ab; under -1% on both: stop. **Effort**: 1-2 weeks.

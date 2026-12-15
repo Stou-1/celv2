@@ -144,8 +144,8 @@ before the change against the build after. SSIMULACRA2 beside the 120-frame resu
 
 | Set | Sources | Expected |
 |---|---|---|
-| N, the usual 8 | g_air, g_md, g_am30, g_ck, g_ab (`--tune animation`), g_yo, g_cr, g_pa (`--tune film`), 120 frames | the same bytes where section 3's count is 0; g_ck may differ |
-| B, barred | made from the sources: s2_air600 and s2_md600 in 2.39:1 bars (136 px, the inside 1920x808), s2_air600 in 4:3 pillars (240 px), 600 frames, `--tune animation`; g_yo and g_cr in 2.39:1 bars, 120 frames, `--tune film`; the first 120 frames of the barred AIR with `--tune animation --preset max` (gop-still 0.5) | cuts as the crop's; group lengths and key qindex as the crop's; bytes change |
+| N, the usual 8 | g_aa, g_md, g_am30, g_ck, g_ab (`--tune animation`), g_yo, g_cr, g_pa (`--tune film`), 120 frames | the same bytes where section 3's count is 0; g_ck may differ |
+| B, barred | made from the sources: s2_aa600 and s2_md600 in 2.39:1 bars (136 px, the inside 1920x808), s2_aa600 in 4:3 pillars (240 px), 600 frames, `--tune animation`; g_yo and g_cr in 2.39:1 bars, 120 frames, `--tune film`; the first 120 frames of the barred anime A with `--tune animation --preset max` (gop-still 0.5) | cuts as the crop's; group lengths and key qindex as the crop's; bytes change |
 | D, dark without bars | title.y4m, blink.y4m, dim_cut.y4m (the fix review's gen.py), fade, flash_f60, and every source of step 0's survey with a count above 0; default settings and `--tune animation` | title and blink: the same bytes and no cut; the others judged by BD |
 
 - **Set B has a second check, the one the fix is for: parity with the crop.** The bars are multiples of 8 px, so
@@ -197,7 +197,7 @@ inside's share. It fixes sets N and D and says whether `k >= 2` and half stand. 
 - A hard cut inside bars with a subtitle in the bottom bar on the frames around it (lb_sub's form): a cut. Fails
   on v0.3.
 - `cut_inside_bars` and `one_dark_edge_is_not_a_bar` as they are.
-- md5 against the build before: s2_aira30 (8-bit) and yo10 (10-bit), 10 frames default and 30 frames
+- md5 against the build before: s2_aaa30 (8-bit) and yo10 (10-bit), 10 frames default and 30 frames
   `--tune film --refs 7`; title.y4m and blink.y4m, 50 frames, default and `--tune animation`.
 
 **Step 2. N1: the cut test's differences inside.**
@@ -251,7 +251,7 @@ With a quarter as the limit, title and blink keep no cut but become pillars (col
    (below), not a lower limit.
 2. `k >= 2` and half are chosen on formats and on 15 synthetic clips. Step 0's survey of the real sources may move
    them; a real source with titles or credits on black is not in celv2-bench and should be added to set D.
-3. Whether set B gains. The `--gop-still` comment's numbers (16 frames everywhere: AIR +10.8%, AM +6.8%) say a
+3. Whether set B gains. The `--gop-still` comment's numbers (16 frames everywhere: anime A +10.8%, anime B +6.8%) say a
    barred source takes 16 too often today, so F3 should gain; not measured in bars. dim_cut's kind (no bars,
    dark edges) is where it could lose.
 4. Dark, held anime: a figure on flat black that spans at least half of the width, with flat black margins of

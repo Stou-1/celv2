@@ -1,7 +1,7 @@
 # Chroma loop restoration per unit (design)
 
 2026-11-12. The next CelV2 schedule item after C2 part 3. The week 1 gates' side finding
-(docs/reports/2026-11-11-week1-gates.md, gate 2): on Angel Beats CelV2's chroma restoration, one WIENER_NONSEP frame
+(docs/reports/2026-11-11-week1-gates.md, gate 2): on anime F CelV2's chroma restoration, one WIENER_NONSEP frame
 filter per plane in 64x64 units, loses to F0's per-unit chroma taps. Encoder only, no format change: AV2 codes all of it
 already.
 
@@ -99,25 +99,25 @@ restoration is now YUV -0.81 / Y -0.68%. All 64 streams decode equal to `--recon
 
 **BD-rate against e49513c** (tools/c17/bd_run.py, 8 sources, q100-190), PSNR-YUV 6:1:1 / PSNR-Y, %:
 
-| | air | md | am | ck | ab | yo | cr | pa | mean | worst |
+| | aa | md | am | ck | ab | yo | cr | pa | mean | worst |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 33 frames | -0.16 / +0.03 | +0.01 / +0.11 | -3.12 / +0.17 | +0.05 / +0.36 | -3.47 / +0.40 | -0.21 / -0.11 | -1.14 / +0.08 | -1.16 / +0.08 | **-1.15 / +0.14** | ck +0.05 |
 | 120 frames | -0.73 / -0.56 | -0.16 / -0.01 | -2.58 / +0.12 | -0.25 / -0.06 | -1.66 / +0.16 | -0.35 / -0.15 | -1.18 / +0.07 | -1.43 / +0.05 | **-1.04 / -0.05** | md -0.16 |
 
 The bar holds at both lengths (YUV mean -0.5% or better, no source above +0.3%); no source is worse than +0.4% on Y.
 
-**Speed against e49513c** (speed_ab.ps1's S1 5 rounds, S2air and yo 3, medians, paired in brackets, the shell at
+**Speed against e49513c** (speed_ab.ps1's S1 5 rounds, S2aa and yo 3, medians, paired in brackets, the shell at
 normal priority):
 
 | | CPU a frame | fps |
 |---|---|---|
 | S1 | -1.10% (-0.09%) | -0.43% (+0.02%) |
-| S2air | -1.47% (-1.14%) | -1.35% (-1.84%) |
+| S2aa | -1.47% (-1.14%) | -1.35% (-1.84%) |
 | yo | +0.13% (+0.13%) | -0.60% (-0.60%) |
 
 The first build (the units' fits inside the six sequential bank passes, the symbol costs taken from the CDFs at each
-call) was S1 CPU -0.25% / fps -1.39% over 10 rounds (paired -0.29 / -1.73%); CELV2_PROFILE on S2air 150 frames had the
+call) was S1 CPU -0.25% / fps -1.39% over 10 rounds (paired -0.29 / -1.73%); CELV2_PROFILE on S2aa 150 frames had the
 LR fit stage at 44.9 -> 49.8 ms CPU a frame, its wall 4.3 -> 5.4 ms, the LR pass 4.3 -> 3.3 ms and LR decide 5.2 -> 4.7
-ms (fewer chroma units filtered). Its own cut, the same bytes (5 streams md5-equal, 33 frames: ab, am30, cr, S2air, pa):
+ms (fewer chroma units filtered). Its own cut, the same bytes (5 streams md5-equal, 33 frames: ab, am30, cr, S2aa, pa):
 every unit's least-squares taps and gains for every plane and size in one parallel pass before the bank passes, and the
 symbols' bit costs taken once a frame.

@@ -1782,7 +1782,7 @@ void CodecState::restore(const Frame420& src, bool optimized, double luma_sse_pe
   std::optional<celv2::StageScope> fit_cpu(celv2::Stage::LrFit);
   AV2_COMMON* const cm = cm_;
   // A chroma bit is weighed as 4 bits against chroma error: weights 1 / 2 / 4 / 8 gave BD-rate Y on
-  // AM demo, live action, AIR OP and kaguya of up to +0.66 / +0.65 / -0.01 / +0.09% (4: all below 0).
+  // anime B demo, live action, anime A and anime C of up to +0.66 / +0.65 / -0.01 / +0.09% (4: all below 0).
   constexpr double uv_k = 4;
   YV12_BUFFER_CONFIG& b = cm->cur_frame->buf;
   const int planes = av2_num_planes(cm);

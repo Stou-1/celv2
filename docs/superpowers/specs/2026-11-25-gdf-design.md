@@ -28,7 +28,7 @@ A GDF block is max(superblock, 128): **with CelV2's 128 superblock, one flag per
 ## Ground
 
 - avmenc at cpu-used 0 turns it on in 494 of 876 inter frames and on 36% of the luma area of the bench:
-  cr and pa 70 to 98%, air and ck 0 to 3% (celv2-bench\c32s0\p1_avm0.txt). On at every AVM speed.
+  cr and pa 70 to 98%, aa and ck 0 to 3% (celv2-bench\c32s0\p1_avm0.txt). On at every AVM speed.
 - Old data, one anime clip at cpu-used 6: off costs avmenc 0.2% (10-25); another run within 0.4% either
   way (10-27). The leave-one-out at cpu-used 0 on md, am, cr, yo is running and is written in here when
   it arrives. It sizes the expectation; it decides nothing (the user's ruling of 11-24: tried).

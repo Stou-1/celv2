@@ -41,7 +41,7 @@ output picture only, never on the references. The encoder then codes the denoise
 
 ## Measure
 
-- Sources: the live-action 吉村 clips and crowd_run / park_joy (grain and noise); anime with grain or
+- Sources: the live-action live A clips and crowd_run / park_joy (grain and noise); anime with grain or
   noise if any (most of the anime sources are clean: there it must not change the bytes by much).
 - Bytes at the same qindex with and without `--grain` (the bits the noise took).
 - PSNR / VMAF of the decoded output (grain synthesised) against the source fall by construction: report

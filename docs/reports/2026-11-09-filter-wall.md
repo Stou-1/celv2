@@ -8,16 +8,16 @@ RTX 5090, Xeon 658X (24 cores, 48 threads).
 
 **Kept: the CDEF strength search and the chroma Wiener fit rewritten, the same bytes; filters 51 to about 38 ms.**
 
-| Run (medians; S1, S2, 吉村 3 rounds, S3 and S4 one) | CPU a frame | fps |
+| Run (medians; S1, S2, live A 3 rounds, S3 and S4 one) | CPU a frame | fps |
 |---|---|---|
 | S1 | 2119 -> 2019 ms (-4.7%) | 12.34 -> 12.97 (+5.1%) |
-| S2 AIR | 2433 -> 2334 ms (-4.1%) | 11.79 -> 12.25 (+3.9%) |
-| S2 Dragon Maid | 2764 -> 2667 ms (-3.5%) | 10.27 -> 10.60 (+3.2%) |
-| 吉村 (`--tune film`) | 3214 -> 3159 ms (-1.7%) | 6.32 -> 6.30 (-0.3%) |
-| S3 (AM 4K) | 10579 -> 10343 ms (-2.2%) | 2.73 -> 2.79 (+2.1%) |
+| S2 anime A | 2433 -> 2334 ms (-4.1%) | 11.79 -> 12.25 (+3.9%) |
+| S2 anime D | 2764 -> 2667 ms (-3.5%) | 10.27 -> 10.60 (+3.2%) |
+| live A (`--tune film`) | 3214 -> 3159 ms (-1.7%) | 6.32 -> 6.30 (-0.3%) |
+| S3 (anime B 4K) | 10579 -> 10343 ms (-2.2%) | 2.73 -> 2.79 (+2.1%) |
 | S4 (`--preset max`) | 9031 -> 8769 ms (-2.9%) | 4.01 -> 4.31 (+7.6%) |
 
-The same bytes: s1cut cfe1e813 at `--workers 1`, `2`, `auto` and `--device cpu`; 吉村 33 frames dd461b96 on Vulkan 1,
+The same bytes: s1cut cfe1e813 at `--workers 1`, `2`, `auto` and `--device cpu`; live A 33 frames dd461b96 on Vulkan 1,
 auto and the CPU; S1 600 f6199489 before and after.
 
 ## Where the filters' time was

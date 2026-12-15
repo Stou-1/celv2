@@ -21,7 +21,7 @@ namespace {
 double vlog(double v) { return std::log(std::max(100 - v, 0.01)); }
 // Its usual slope per qindex (100 - VMAF about doubles every 40), for the second probe.
 constexpr double kSlope = 0.017;
-// A probe this little above the target ends the search (0.3 left chika 1080p 5% over one qindex with
+// A probe this little above the target ends the search (0.3 left anime E 1080p 5% over one qindex with
 // the same VMAF: 0.3 VMAF was 2 qindex there).
 constexpr double kClose = 0.15;
 constexpr double kFar = 1.0;

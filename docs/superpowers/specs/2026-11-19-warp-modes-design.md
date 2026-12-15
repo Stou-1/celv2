@@ -8,7 +8,7 @@ av2/decoder/decodemv.c). Nothing built; sizes are evidence from avmenc, not prom
 
 avmenc with CelV2's tool set, warp on against off (2026-11-05, docs/reports/2026-11-05-warp.md):
 
-| | Dragon Maid | Angel Beats | AIR | crowd_run | Flash | 吉村 |
+| | anime D | anime F | anime A | crowd_run | Flash | live A |
 |---|---|---|---|---|---|---|
 | Everything | -3.01% | -2.98% | -4.28% | -1.87% | -9.62% | -3.08% |
 | No WARPMV at all | | | -3.42% | | -7.11% | -2.30% |
@@ -99,7 +99,7 @@ it), which is a candidate of its own after W3 with that table beside it.
   0-C. A stage that passes its line with a tenth of avmenc's use says the decision or the partition is
   short (W5), not that the tool is small.
 - The line for the family, beside the plan's common gate: W1 to W3 together reach a third of avmenc's
-  number on Dragon Maid, Angel Beats and AIR (about -1%), or the report says which of the three reasons
+  number on anime D, anime F and anime A (about -1%), or the report says which of the three reasons
   above holds it back.
 
 ## Cost
@@ -120,7 +120,7 @@ not judged.
 
 ## After 0-C: the stages turned round (2026-11-19)
 
-avmenc's streams (0-C of the plan), % of the inter area: **WARPMV** Dragon Maid 38.6, yo 15.4, chika 10.8,
+avmenc's streams (0-C of the plan), % of the inter area: **WARPMV** anime D 38.6, yo 15.4, anime E 10.8,
 others 1.2 to 3.2; WARP_NEWMV 1.1 to 3.2; WARP_CAUSAL 0.4 to 2.7; WARP_EXTEND 0.2 to 1.1.
 
 **What I wrote about the source of models was wrong.** WARP_CAUSAL is not where avmenc's models come from:
@@ -138,7 +138,7 @@ The stages, in the new order; the rest of the spec stands:
 | W3 | 4 | WARP_EXTEND |
 | W4, W5 | | as before |
 
-- The check beside W1's gate is Dragon Maid's share of WARPMV by block size against avmenc's 38.6%. Its 33
+- The check beside W1's gate is anime D's share of WARPMV by block size against avmenc's 38.6%. Its 33
   frames are a title card that pans and zooms, and its SSIMULACRA2 there swings by 2 points under any
   change, so the family is judged at 120 frames on it.
 - avmenc sends no global models by default, so its list's entries are neighbours' models and the bank.

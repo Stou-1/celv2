@@ -366,16 +366,16 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     // anime B -2.2 / -0.4%; the fast Xiph clips, under 1/2, the same bytes; up to 16 / 32:
     // -0.5 to -5.6% / +0.2 to -6.9%; without the 1/2 floor, 12 lost up to 1.3% on busy shots).
     // Those were the mean of per-frame PSNR, which still frames near lossless pull up. By global-MSE
-    // PSNR (as ffmpeg's, the avmenc comparison's) 0 beats 24 (refs 7, q100-190: 33 frames AM 0.00%,
-    // live action -2.57%, AIR -4.78%, kaguya -3.72%; AM 60 -2.12%, kaguya 60 -0.30%, AIR 240
-    // +0.50%, mixed AM 600 -5.42%), so --anchor-boost defaults to 0.
+    // PSNR (as ffmpeg's, the avmenc comparison's) 0 beats 24 (refs 7, q100-190: 33 frames anime B 0.00%,
+    // live action -2.57%, anime A -4.78%, anime C -3.72%; anime B 60 -2.12%, anime C 60 -0.30%, anime A 240
+    // +0.50%, mixed anime B 600 -5.42%), so --anchor-boost defaults to 0.
     const double kStillBoost = a.anchor_boost;
     int anchor_q = a.aq - static_cast<int>(std::lround(kStillBoost * std::max(0.0, still_share(q(start).f, anchor.f) - 0.5) * 2));
     std::vector<celv2::TplStats> st;
     if ((a.deltaq || a.tplq >= 2) && ref.width == cfg.width && ref.height == cfg.height) st = tpl_stats(ref, start, m, mids);
     if (a.tplq >= 2 && !st.empty()) anchor_q = tpl_delta(st[1]);
     // An anchor --gop-change chose is a new picture the next group refers to, which this group's TPL
-    // does not see (Dragon Maid's frames 77 and 100 came out +15 by r0 0.97, 2-3 dB below x264's I).
+    // does not see (anime D's frames 77 and 100 came out +15 by r0 0.97, 2-3 dB below x264's I).
     if (a.gop_change > 0 && anchor.change > a.gop_change) anchor_q = std::min(anchor_q, 0);
     if (const char* e = std::getenv("CELV2_GOP_LOG"); e && *e && *e != '0') {  // halftone analysis spec
       char r0[32] = "-";
@@ -431,7 +431,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     // (up to bframes + 1 past this anchor) could reach more than 31 frames past the kept one. A frame's display order
     // hint is derived from the shown frames in the slots (7-bit order hints, within 64 of the newest), and the keyframe
     // leaves the shown slots empty (update_frame_buffers()). 31 is AVM's MAX_FRAME_DISTANCE: upstream dav2d misdecoded
-    // a leaf 42 frames past the kept one (air 120f q100 and q130 frame 97, AVM right) and none at 31.
+    // a leaf 42 frames past the kept one (aa 120f q100 and q130 frame 97, AVM right) and none at 31.
     const int kept = p.last_shown_display();
     const bool keep_leaf = a.leaf_slot || kept < 0 || anchor_hint + bframes + 1 - kept > 31;  // both display order hints (a chunk keyed at display 128+ has hint = display - 128k)
     for (size_t k = 0; k < leaves.size(); k++)
@@ -586,7 +586,7 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
         if (a.tplq == 1 || a.tplq == 2) key_q = tpl_delta(st[0]) + a.kq;
       }
       // A shot shorter than 9 frames reuses its key frame less: (ahead + 1) / 9 of the boost (C7(a); 2-frame shots'
-      // keys were 6.4% of S1's bytes). BD-rate q100-190: S1 (AM 600) -5.97%, S2 AIR 600 -1.91%, Angel Beats 120
+      // keys were 6.4% of S1's bytes). BD-rate q100-190: S1 (anime B 600) -5.97%, S2 anime A 600 -1.91%, anime F 120
       // -1.13%, the other 120-frame sources (no short shot) the same bytes.
       if (ahead < 8 && key_q < 0) key_q = static_cast<int>(std::lround(key_q * (ahead + 1) / 9.0));
       FrameSpec ks{true, q(0).display, true, true, key_q};
@@ -611,20 +611,20 @@ void ChunkCoder::code(FrameQueue& in, const std::function<void(std::vector<Coded
     size_t m = 0;
     while (m < static_cast<size_t>(bframes) + 1 && at(m) && !q(m).key) m++;
     // --gop-still: over 8 frames only where the picture stays still to the last one (120 frames
-    // 1080p, 16 frames everywhere / where the still share is 0.7 or more: kaguya -9.9 / -9.9%, live
-    // action -2.6 / -1.7%, AIR +10.8 / 0%, AM +6.8 / +1.4%, Dragon Maid +5.1 / +1.9%, the fast Xiph
+    // 1080p, 16 frames everywhere / where the still share is 0.7 or more: anime C -9.9 / -9.9%, live
+    // action -2.6 / -1.7%, anime A +10.8 / 0%, anime B +6.8 / +1.4%, anime D +5.1 / +1.9%, the fast Xiph
     // clips +5.4 to +8.8 / 0%).
     if (m > 8 && a.gop_still > 0 && still_share(q(0).f, q(m - 1).f) < a.gop_still) m = 8;
     // --gop-change (halftone analysis spec, branch 1): a new picture arriving through a wipe lands on
-    // an anchor, not on a non-reference B frame at --bq. Dragon Maid's halftone pictures were B frames
+    // an anchor, not on a non-reference B frame at --bq. anime D's halftone pictures were B frames
     // at qindex 146 where x264 coded I or P (docs/reports/2026-11-04-halftone-diagnosis.md).
     // The spec's rule (the share summed from the group's start passing 0.3, 4 frames at least) also
     // fired on ordinary motion: anime on twos changes a quarter to two thirds of the blocks every
-    // other frame, so every group was 4 long (10 sources: SSIMULACRA2 +13% on average, 吉村 +24%).
+    // other frame, so every group was 4 long (10 sources: SSIMULACRA2 +13% on average, live A +24%).
     // A frame that changes nearly all of the picture on its own ends the group instead, at any length
-    // (a group of 1 is a P frame): Dragon Maid's new pictures change 0.96 to 1.00, live action and
-    // AIR 0.6 at most. Not within kChangeGap frames of the last such anchor: the frames after a new
-    // picture often change as much, and each became a P frame at the base qindex (Dragon Maid
+    // (a group of 1 is a P frame): anime D's new pictures change 0.96 to 1.00, live action and
+    // anime A 0.6 at most. Not within kChangeGap frames of the last such anchor: the frames after a new
+    // picture often change as much, and each became a P frame at the base qindex (anime D
     // SSIMULACRA2 +8.0%, PSNR +1.0%). After --gop-still's limit, so the anchor it records is the one
     // coded.
     if (a.gop_change > 0) {

@@ -36,7 +36,7 @@ AVX2 of the estimate (after it pays off); 256x256 superblocks.
 ## Measure
 
 BD-rate on anime A (240 frames), anime B 30 s and 60 s, anime C, anime D and
-the 1080p live-action clip, against HEAD; speed on anime A q130; the avmenc C gap again on AM.
+the 1080p live-action clip, against HEAD; speed on anime A q130; the avmenc C gap again on anime B.
 Done when the anime sources gain with no large loser; the GPU and CPU engines must still give the
 same bytes (test_ippp cpu_pipeline_matches_gpu).
 
@@ -104,7 +104,7 @@ same bytes (test_ippp cpu_pipeline_matches_gpu).
   (240 frames) -0.08%; anime A q130 7.7 -> 6.9 fps.
 - 2026-11-02, DC fix (a886385): intra_cost() took intra_pred()'s -1 (it leaves DC to its caller) as
   the DC prediction, so every DC block was scored against a flat -1. Fixed (tests/test_rd_pass.cpp). 120 frames
-  1080p q100-190, global PSNR-Y against e535cda: am30 -0.27%, Dragon Maid -0.13%, AIR +0.07%, chika -0.15%,
-  Angel Beats -0.21%, live action -0.07%, crowd_run / park_joy -0.03%. Small: one keyframe per clip. The
+  1080p q100-190, global PSNR-Y against e535cda: am30 -0.27%, anime D -0.13%, anime A +0.07%, anime E -0.15%,
+  anime F -0.21%, live action -0.07%, crowd_run / park_joy -0.03%. Small: one keyframe per clip. The
   intra-in-inter charge stays 32 bits (16 / 48 are worse, tried-not-kept). Intra results measured before
   the fix (every intra mode in the pass) are re-run.

@@ -95,15 +95,15 @@ exposes besides its offsets (a small addition to that module), averaged over the
 
 ## Measure
 
-- Sources: the `--paq` eight (AIR OP, Dragon Maid, AM demo, chika, Angel Beats, 吉村, crowd_run,
+- Sources: the `--paq` eight (anime A, anime D, anime B demo, anime E, anime F, live A, crowd_run,
   park_joy), 120 frames, `--refs 7`, qindex 100 / 130 / 160 / 190, anime with `--tune animation`.
 - Stage A: `--psy-rd` 0.5, 1, 1.5 against 0. Stage B: `--psy-trellis` 0.5, 1 on the best A.
 - Measures as `--paq`: SSIMULACRA2 (every 4th frame), XPSNR (all frames) deciding; global-MSE PSNR,
   VMAF and the time reported.
 - **Kept if:** the mean BD-rate over the sources is negative by both SSIMULACRA2 and XPSNR, no source is
-  worse than +1% by either, and the time rises 10% at most; then the user views decoded files: Dragon
-  Maid's halftone scenes (frames 33, 55, 77, 100, where CelV2 q130 trails x264 crf 26 by 3-7 dB),
-  吉村 and AIR OP.
+  worse than +1% by either, and the time rises 10% at most; then the user views decoded files: anime D
+  's halftone scenes (frames 33, 55, 77, 100, where CelV2 q130 trails x264 crf 26 by 3-7 dB),
+  live A and anime A.
 - **GPU candidates:** if stage A gains little on live action, it is measured again with `--rd-intra 1`
   (every intra mode re-scored on the CPU); a much larger gain there means the engine drops the
   candidates psy wants, and a psy term in the engine (Vulkan and the CPU reference) gets its own spec.

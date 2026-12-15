@@ -17,7 +17,7 @@ R4's table.
 - **BD-rate**: the size change at equal quality between two encoders, from 4 encodes each (here qindex 100, 130, 160,
   190). Negative means smaller. **PSNR-YUV 6:1:1** is PSNR over the three planes weighted 6 (Y), 1 (U), 1 (V); it is
   the pass/fail measure. **SSIMULACRA2** (SS2) is a perceptual score; its BD-rate is also a pass bar.
-- **The 8 sources**: 1080p clips `g_air`, `g_md`, `g_am30`, `g_ck`, `g_ab` (anime, coded with `--tune animation`) and
+- **The 8 sources**: 1080p clips `g_aa`, `g_md`, `g_am30`, `g_ck`, `g_ab` (anime, coded with `--tune animation`) and
   `g_yo`, `g_cr`, `g_pa` (live action, untuned). **33f / 120f**: the first 33 or 120 frames.
 - **The gain gate** (user ruling 1): the bar for a compression tool. 33f, 8 sources: mean YUV <= -0.1%, SS2 mean <= 0,
   no source's Y over +1%. Then 120f: mean YUV <= -0.2%, SS2 <= 0, no source's YUV over +0.3%. Tool:
@@ -361,7 +361,7 @@ Checks, in order. Each reuses a step of v0.3.0's checklist, which is outside the
 | 1 | **BD against v0.3.0 and AV1** | 120f, 8 sources, q100-190, `bd_run.py`'s scorer. v0.3.0: `celv2-bench\v030\celv2enc.exe`, its 32 rows encoded if not stored. AV1: the `m4.csv` and `svt0.csv` rows (section 5). Table as v0.3.0's notes: PSNR-YUV, PSNR-Y, SS2 against v0.3.0, SVT p0, libaom c0, SVT p2 | against v0.3.0: mean YUV < 0 and SS2 mean <= 0 (OPEN 5); against AV1 the figure is recorded, not gated |
 | 2 | **Decoders** | Checklist step 4: `rc03\gate2.py` (8 sources x 120f x 4 q), avmdec and **unmodified upstream dav2d** equal to `--recon`; the mini-GOP set (`--bframes 0/7/15`) on S1 600f; the AVX2 path's md5 (`CELV2_SIMD=avx2`); 8 reference slots (16 misdecodes upstream dav2d) | all equal |
 | 3 | **ctest** | Checklist step 3, from a normal-priority shell, in an ASCII path: the full suite; again with `CELV2_SIMD=avx2`; `runner_cancel_stops_quickly` 20 times alone (the plan still owes the clean run) | all pass |
-| 4 | **Speed table** | R4 (done, section 6.1: v0.3.0; R's exe c5d2233; W1+G1 at 46d4c1e with `CELV2_RD_SHARE` 0, 8 and auto; B0), R5 (W3), R6 (W4): md/yo 33f wall and CPU, md 120f. Plus checklist step 5.3 (`tools\c17\speed_ab.ps1` against v0.3.0: S1, S2 AIR, 吉村 600f; AVX-512 and `CELV2_SIMD=avx2`) for the notes' table | recorded |
+| 4 | **Speed table** | R4 (done, section 6.1: v0.3.0; R's exe c5d2233; W1+G1 at 46d4c1e with `CELV2_RD_SHARE` 0, 8 and auto; B0), R5 (W3), R6 (W4): md/yo 33f wall and CPU, md 120f. Plus checklist step 5.3 (`tools\c17\speed_ab.ps1` against v0.3.0: S1, S2 anime A, live A 600f; AVX-512 and `CELV2_SIMD=avx2`) for the notes' table | recorded |
 | 5 | **Packaging** | Checklist steps 1, 2, 6-8: `git archive` of the frozen commit; clean build against the TFLite-free AVM (`_build_lib_notfl`; exe about 7.8 MB, no tflite strings); the GUI zip (`gui\package.ps1`, licenses); notes and README numbers; the plugin rebuilt (`build_aviutl2_plugin.ps1 -Tools -Test -Package`, `0 failures`, /MT bytes equal to /MD, the standalone host test with and without Vulkan via `celv2_test.auo2`) | as the checklist |
 | 6 | **Publishing: the user's alone** | tag, push to Stou-1/celv2, the GitHub release and its zip, the plugin's release on Stou-1/celv2-aviutl2, the manual AviUtl2 export | the user's OK; not started by any session |
 

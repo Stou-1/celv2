@@ -13,15 +13,15 @@ J cannot be the judge of them:
 |---|---|
 | Each reference's best MV as trials (`CELV2_WIDE=1`) | +0.47% YUV |
 | Every pair (`CELV2_WIDE=6`) | +0.08% |
-| The stack's MVs as trials (`X_MVN`), against the price alone | Angel Beats -2.24%, Dragon Maid +0.48%; keep rule missed |
+| The stack's MVs as trials (`X_MVN`), against the price alone | anime F -2.24%, anime D +0.48%; keep rule missed |
 | The same in diagnosis B's build | class n mostly becomes class s: avmenc's MV is a trial now and still loses by the pass's J |
-| Full search (`CELV2_WIDE=2`) | YUV -0.41% (Angel Beats -2.81%), SSIMULACRA2 +0.27%: fails |
+| Full search (`CELV2_WIDE=2`) | YUV -0.41% (anime F -2.81%), SSIMULACRA2 +0.27%: fails |
 | Every intra mode (`--rd-intra`), 64 intra by estimate (`--intra64-inter`) | -0.16% and -0.12%: miss |
 | 64 intra **judged by coding** (`--intra64-alt 2`), 120 frames | **-1.257%**, every source better, SSIMULACRA2 -2.31% |
 
 And the ceilings are still there: avmenc's choices where CelV2 had no such trial are 36% of diagnosis B's G in
 the mean (other MVs 15.9%, other pairs 10.5%, no MV difference 4.4%, intra 2.6%, other references 2.3%), 14.6
-and 15.3 points on Dragon Maid and Angel Beats.
+and 15.3 points on anime D and anime F.
 
 So the candidates are worth having and the judge is what was missing. This design keeps the pass as the
 **generator** of whole trees and makes the coder the **judge**, with the machinery row 5 proved.
@@ -64,25 +64,25 @@ What the code needs beyond row 5's (about 3 days):
 `tools/c17/bd_run.py`, 33 frames, 8 sources, q100-190, against the default with `--intra64-alt 2`.
 
 1. **Each kind alone.** Kept in the list if YUV mean is -0.2% or better, no source over +0.3%, SSIMULACRA2
-   mean no worse than 0% (Dragon Maid at 120 frames where the verdict turns on it). A real judge should not
+   mean no worse than 0% (anime D at 120 frames where the verdict turns on it). A real judge should not
    lose; a kind over +0.3% on a source is reported with that source's bytes and PSNR on the taken 64x64s, since
    it means the trial's J and the measure disagree (the loop filters, the next block's prediction).
 2. **The kept kinds together**, largest first, each added only if it adds -0.1% or more to the ones before
    (the kinds overlap: an MV found by `r` is often the one `w` finds).
-3. **Final, 120 frames**: the kept list against the default: YUV mean -1% or better, Dragon Maid or Angel
-   Beats -2%, the rest of the plan's common bar.
+3. **Final, 120 frames**: the kept list against the default: YUV mean -1% or better, anime D or anime F
+   -2%, the rest of the plan's common bar.
 
 Order of the single-kind gates, by diagnosis B's sizes and what is built: `p` first on the gate build (it is
 row 1's follow-up A2 and needs nothing but the mechanism), then `w`, `c`, `r`, `q`, `l`.
 
-Expected (estimates): the list together -0.5 to -1.5% YUV in the mean, Dragon Maid and Angel Beats -2 to -4%;
+Expected (estimates): the list together -0.5 to -1.5% YUV in the mean, anime D and anime F -2 to -4%;
 SSIMULACRA2 better, as row 5's was. Speed: each kind is one more pass over the 64x64 and one more coding where
 its tree differs; row 5's one kind cost +86% CPU. Measured and reported per kind (S1 CPU a frame), not judged.
 
 ## Kind `w`: row 6's re-gate
 
 Row 6 waited for stage B's price; stage B is stopped. Its re-gate is step 1 above for `w`, with both bars and
-its own check: Dragon Maid q100 frame 24, the two flat 64x32 patches that became far-MV skip-mode blocks
+its own check: anime D q100 frame 24, the two flat 64x32 patches that became far-MV skip-mode blocks
 (celv2-bench\md_ss2_check). With the judge real those 64x64s must keep the first tree: their luma error was
 +296%. If they are still taken, `trial_64()`'s J is missing something there and that is looked at before any
 kind is kept. Row 15 (the coder's skip-mode choice with chroma and an honest weight) removes the cause on the
@@ -94,8 +94,8 @@ the speed phase. If `w` is kept, the full search on the CPU is what ships meanwh
 ## Kind `p`: what is left of row 1
 
 The mechanism check missed its bars and stage B stops by its own rule. What the check did show: on avmenc's
-partitions the price saves bytes on all three sources (Dragon Maid -1.78%, Angel Beats -1.15%, -1.93% with the
-stack trials; AM -0.18%), while on the product's own partitions it loses 0.6%. So the price is right about
+partitions the price saves bytes on all three sources (anime D -1.78%, anime F -1.15%, -1.93% with the
+stack trials; anime B -0.18%), while on the product's own partitions it loses 0.6%. So the price is right about
 which trial to take inside a block and wrong, beside the pass's residual estimate, about how to split. Two
 follow-ups on the gate build, the first a day:
 
@@ -125,8 +125,8 @@ specs/2026-11-16-priced-tree-in-coder-design.md.
 
 ## Limits
 
-- The generator is still the pass: a tree it never forms under any kind is never tried. Class n on AM (67.7% of
-  its area, 4.6% reached by the stack trials) is such a case, and AM's bytes did not move.
+- The generator is still the pass: a tree it never forms under any kind is never tried. Class n on anime B (67.7% of
+  its area, 4.6% reached by the stack trials) is such a case, and anime B's bytes did not move.
 - `trial_64()` judges one 64x64 with the frame's CDFs as they are at that point and the error before the loop
   filters; what a choice does to later blocks and frames is not counted.
 - Every number in "Expected" is an estimate from ceilings measured at avmenc's partitions; the gates are on

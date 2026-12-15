@@ -7,7 +7,7 @@ file(GLOB _vk_slang "$ENV{LOCALAPPDATA}/bin/slang-*/bin")
 find_path(CELV2_VK_INCLUDE vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" ${_vk_headers})
 # slangc: slang-2026.19 (a portable slang-<version> under %LOCALAPPDATA%/bin before the SDK's). The SDK's own slangc
 # (1.4.363's, `slangc -v` 2026.17-25) compiles rd.slang so that the GPU's RD trials miss the CPU's J (test_vk_kernels'
-# rd_scoring_matches_cpu fails; CELV2_RD_SHARE 8 gives other bytes than 0 on g_air); slang-2026.19 matches. Any other
+# rd_scoring_matches_cpu fails; CELV2_RD_SHARE 8 gives other bytes than 0 on g_aa); slang-2026.19 matches. Any other
 # version is refused: C17 promises the same bytes at every share, and only 2026.19 is checked.
 find_program(CELV2_SLANGC slangc HINTS ${_vk_slang} "$ENV{VULKAN_SDK}/Bin")
 if(CELV2_SLANGC)

@@ -88,11 +88,11 @@ GPU の判定エンジンには参照ごとの `keys` で中間データを持�
 
 ## 採否の判定
 
-- 素材: 8 本以上（アニメ: AM、Dragon Maid OP、AIR OP、chika、Angel Beats OP（720p）。実写: 吉村、
-  crowd_run、park_joy、ducks_take_off から 3 本以上）。かぐやはアニメの代表として参考にならない
+- 素材: 8 本以上（アニメ: anime B、anime D、anime A、anime E、anime F（720p）。実写: live A、
+  crowd_run、park_joy、ducks_take_off から 3 本以上）。anime Cはアニメの代表として参考にならない
   （利用者、2026-10-31）ので、判定には使わない。120 フレームに加え、静かな場面と動く
-  場面が混ざった 600 フレームの区間（2026-10-30 の tunes の記録にある AM / AIR / Angel Beats /
-  Dragon Maid の区間）。
+  場面が混ざった 600 フレームの区間（2026-10-30 の tunes の記録にある anime B / anime A / anime F /
+  anime D の区間）。
 - PSNR-Y の BD-rate（q100〜190 の 4 点、`scripts/bdrate.py`）が `--preset max` なしより
   下がること。
 - VMAF NEG の BD-rate（同じ 4 点）が悪化しないこと（+0.1% 程度は誤差として扱う）。

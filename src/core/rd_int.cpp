@@ -92,7 +92,7 @@ const int* dct_matrix(int n) {
 
 // The passes' shifts: AVM's total (fwd_tx_shift), but as little as possible in the first pass, so its rounding
 // stays below the second's. The int32 sums bound it: |r| < 2^8 and sum |m| <= 64 N give 2^20 h w over 2^s1, so s1 =
-// log2(h w) - 10 above 1024 samples, 0 below (AVM's own first-pass shifts cost +0.24% BD-rate, AIR +0.91%).
+// log2(h w) - 10 above 1024 samples, 0 below (AVM's own first-pass shifts cost +0.24% BD-rate, anime A +0.91%).
 int shift1(TX_SIZE t) { return std::max(0, tx_size_wide_log2[t] + tx_size_high_log2[t] - 10); }
 int shift2(TX_SIZE t) { return fwd_tx_shift[t][0] + fwd_tx_shift[t][1] - shift1(t); }
 
@@ -397,7 +397,7 @@ const int* norm_w2(int n) {
 //   at shift1()) times 4096 w over 2^(2 shift2());
 // - the kept rows' outputs 32-63 of a 64-wide one (a[v * 64 + u] at shift2()), exactly.
 // 64x64's came out 7% below the float scoring's with the kept energy subtracted (AVM's rows are not quite
-// orthogonal), and AM and chika lost 0.3%.
+// orthogonal), and anime B and anime E lost 0.3%.
 int64_t dropped_direct(const int* a, const int* b, TX_SIZE t) {
   const int w = tx_size_wide[t], h = tx_size_high[t], ch = std::min(h, 32);
   int64_t e = 0;

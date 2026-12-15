@@ -1,10 +1,10 @@
 ﻿# C17 step 1's speed A/B: two celv2enc builds alternating on the ledger's runs (docs/design/speed-budget.md), CPU a
-# frame and fps from CELV2_PROFILE=1. S1, S2 and 吉村 3 rounds, S3 and S4 one.
+# frame and fps from CELV2_PROFILE=1. S1, S2 and live A 3 rounds, S3 and S4 one.
 # usage: speed_ab.ps1 <old.exe> <new.exe> <sources dir> <out.csv> [-NewEnv NAME=VALUE] [-NewArgs "--opt v"] (the new build's runs only)
 param([string]$Old, [string]$New, [string]$Src, [string]$Out, [string]$NewEnv = '', [string]$NewArgs = '')
 $runs = @(
   @{ n = 'S1'; i = 'mxam600.y4m'; a = @('--tune', 'animation'); r = 3 },
-  @{ n = 'S2air'; i = 's2_air600.y4m'; a = @('--tune', 'animation'); r = 3 },
+  @{ n = 'S2aa'; i = 's2_aa600.y4m'; a = @('--tune', 'animation'); r = 3 },
   @{ n = 'S2md'; i = 's2_md600.y4m'; a = @('--tune', 'animation'); r = 3 },
   @{ n = 'yo'; i = 'g_yo.y4m'; a = @('--tune', 'film'); r = 3 },
   @{ n = 'S3'; i = 'g_am30_4k.y4m'; a = @('--tune', 'animation'); r = 1 },

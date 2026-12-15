@@ -10,7 +10,7 @@ are new; the rest is the original design.
 
 ## Why
 
-On Flash (docs/reports/2026-11-03-flash-cirno.md; avmenc cpu-used 6 with CelV2's tools, frames 40-69
+On Flash (docs/reports/2026-11-03-flash-clip.md; avmenc cpu-used 6 with CelV2's tools, frames 40-69
 of the 60-second stretch, q145-190):
 
 | Added | BD-rate |
@@ -24,9 +24,9 @@ of the 60-second stretch, q145-190):
 Rotation and zoom, which a translational MV cannot follow, are what it codes.
 
 Measured since, q100-190, 33 frames (Flash 30), with `--enable-warped-motion` and `--enable-warp-delta`:
-Flash -9.62% (-12.40% over q145-190; the rest of the gap to -19.6% is not explained), AIR -4.28%, 吉村
--3.08%, Dragon Maid -3.01%, Angel Beats -2.98%, crowd_run -1.87%, AM demo -1.63%, park_joy -0.95%, chika
-about -0.5% (two points). Without WARPMV: Flash -7.11%, 吉村 -2.30%, AIR -3.42%.
+Flash -9.62% (-12.40% over q145-190; the rest of the gap to -19.6% is not explained), anime A -4.28%, live A
+-3.08%, anime D -3.01%, anime F -2.98%, crowd_run -1.87%, anime B demo -1.63%, park_joy -0.95%, anime E
+about -0.5% (two points). Without WARPMV: Flash -7.11%, live A -2.30%, anime A -3.42%.
 
 CelV2 uses no warp motion mode today. block_writer.cpp sets every warp field to 0. Only per-frame
 global motion follows rotation and zoom: a rotzoom model for each of the two nearest references.
@@ -87,12 +87,12 @@ over three block sizes, 0.1-0.3 CPU seconds against the 4.9 CPU seconds a 1080p 
 **Why this before a finer search.** At Flash q160 the fit beats the block's translation in 2,209 blocks
 and the +-4 search in 3,000, but only 11 win once about 30 bits of model are counted. A better model
 adds few winners; the bits are what stop them. avmenc avoids those bits: without WARPMV, 72% of its warp
-on Flash (吉村 58%) inherits a neighbour's model at `warp_ref_idx` 1 and codes no delta, and only 16% (吉村
+on Flash (live A 58%) inherits a neighbour's model at `warp_ref_idx` 1 and codes no delta, and only 16% (live A
 34%) codes its own. In CelV2 the list stays nearly empty, so inheriting never starts. Also, the search
 reaches 19% of Flash's area: skip-mode and compound blocks, 64.5% of the inter area, never try warp.
 
 **First, two counts (no encoder change):**
-1. A throwaway avmenc with inheritance off (`warp_ref_idx` 0 only), Flash, 吉村, AIR: what inheriting is
+1. A throwaway avmenc with inheritance off (`warp_ref_idx` 0 only), Flash, live A, anime A: what inheriting is
    worth.
 2. Over avmenc's WARP_NEWMV area at Flash q160: the share where CelV2's blocks are smaller than avmenc's.
    Its warp sits in 32 and 64 blocks, and CelV2's engine decides on translation, which splits a rotating

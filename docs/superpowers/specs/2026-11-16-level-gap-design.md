@@ -5,15 +5,15 @@ measurement in the oracle build, no product file. It can run beside the builds.
 
 ## The question
 
-The ladder's largest step is the levels: L6 against L5 is -19.59, -25.91, -13.91, -15.63% (Dragon Maid, Angel
-Beats, AM, crowd_run; docs/reports/2026-11-04-av1-gap-breakdown.md, measured 2026-11-06/07). What was learned
+The ladder's largest step is the levels: L6 against L5 is -19.59, -25.91, -13.91, -15.63% (anime D, anime F
+, anime B, crowd_run; docs/reports/2026-11-04-av1-gap-breakdown.md, measured 2026-11-06/07). What was learned
 since, all in that report:
 
 1. Real costs in the trellis (Q0, now the default as `--real-trellis`) closed 43-58% of L4 to L6.
 2. On avmenc's own residual (Q0b, at L6, beside the coding), CelV2's trellis at 1.41 times its weight picks
    avmenc's levels on 79-99.6% of the luma TCQ area, with avmenc's count of nonzero levels.
-3. And yet that same weight at L4 closes **less** than the default weight (Q0c: Angel Beats 42% against 58%, AM
-   46% against 53%, Dragon Maid 44% against 43%). Every later sweep toward fewer coefficients failed on single
+3. And yet that same weight at L4 closes **less** than the default weight (Q0c: anime F 42% against 58%, anime B
+   46% against 53%, anime D 44% against 43%). Every later sweep toward fewer coefficients failed on single
    sources' luma (8339a4e, 8e27cd4).
 
 2 and 3 do not fit one story. If the quantizer's choice on a given residual were the gap, matching avmenc's
@@ -35,7 +35,7 @@ L4, L5, L6 (`l4we`, `l5we`, `l6we` of `celv2-bench\l1l2\l12.py`) on the six sour
 am30, cr, ck, yo), 33 frames, q100-190, with the product's quantizer as it is today. G is L6 against L4,
 PSNR-YUV 6:1:1 and Y.
 
-**Stop rule**: G under 5% YUV on both Dragon Maid and Angel Beats: the levels are no longer the largest step;
+**Stop rule**: G under 5% YUV on both anime D and anime F: the levels are no longer the largest step;
 report that and stop.
 
 ## C1: the static part, on avmenc's own residual
@@ -79,7 +79,7 @@ drifts under it. A mix by block inside a frame could not promise that.
 Variants: d = -1 (every frame L4's, under L6's headers: **L4h**), 0, 1, 2, 3, 4, and 5 (= L6). Each against
 L4h. The curve of gain against d says which layers hold the gap.
 
-Self-checks, on Dragon Maid and Angel Beats at all four q: d = 5 gives L6's bytes; for every d, each frame at
+Self-checks, on anime D and anime F at all four q: d = 5 gives L6's bytes; for every d, each frame at
 depth d or less equals F0's frame (the replay's existing frame check).
 
 What it needs in the code: the level is asked per frame. `oracle::level()` is read at per-frame and per-block
@@ -120,8 +120,8 @@ self-checks.
 
 ## Limits
 
-- 33 frames, avmenc as the reference, 8 bits from L4 on (the report's "8 bits cost CelV2": +3.9 and +8.9% on Angel
-  Beats and AM sit inside L4's rows and not inside L6's). C2's L4h carries the same cost at every d below 5, so
+- 33 frames, avmenc as the reference, 8 bits from L4 on (the report's "8 bits cost CelV2": +3.9 and +8.9% on anime F
+  and anime B sit inside L4's rows and not inside L6's). C2's L4h carries the same cost at every d below 5, so
   the curve's shape is not moved by it, but its top step is; the report says so beside the number.
 - C1's static gap is first order: one block at a time on fixed CDFs, no effect of a block's levels on its
   neighbours' contexts or on later frames.

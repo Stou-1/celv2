@@ -6,10 +6,10 @@ docs/reports/2026-11-16-level-gap.md (branch diag/level-gap) and comes before an
 ## What is known (measured, that report)
 
 - avmenc's key frame alone (d = 0: the key frame as L6, every other frame CelV2's L4 under L6's headers) closes
-  37% of G_h in the mean: chika 79%, 吉村 66%, AM 32%, crowd_run 21%, Dragon Maid and Angel Beats 11%.
-- avmenc's delta q on the key frame alone, with CelV2's own levels (q0): chika 32%, 吉村 36%, the other four
+  37% of G_h in the mean: anime E 79%, live A 66%, anime B 32%, crowd_run 21%, anime D and anime F 11%.
+- avmenc's delta q on the key frame alone, with CelV2's own levels (q0): anime E 32%, live A 36%, the other four
   -1 to 5%.
-- So on chika and 吉村 47 and 30 points are left between q0 and d0: "the key frame's levels and zero blocks at
+- So on anime E and live A 47 and 30 points are left between q0 and d0: "the key frame's levels and zero blocks at
   avmenc's allocation".
 - And yet C1 says the product's quantizer on the key frame's own coefficients is level with avmenc's: 1.016
   times its nonzero levels at 0.997 of its error, a static gap of 10 and 13% of G on those two sources.
@@ -43,7 +43,7 @@ From diagnosis C's streams (celv2-bench\l1l2\diagC: L4h, q0, d0, L6; six sources
 frame, as in series a.
 
 - If the stream loses about what d0 gained over q0, in the later frames' PSNR and not in the key frame's bytes:
-  reading A. The key frame's share of G_h is then restated as q0's (chika 32%, 吉村 36%, the mean recomputed),
+  reading A. The key frame's share of G_h is then restated as q0's (anime E 32%, live A 36%, the mean recomputed),
   and the verdict's first build is the delta q alone.
 - If it loses little: the 30-47 points are in the key frame itself (B or C), and K2 runs.
 
@@ -63,12 +63,12 @@ L4h with F0's delta q on the key frame (q0), and on the key frame only one more 
 | w | nothing from avmenc, but CelV2's trellis weight on the key frame x0.5 / x0.71 / x1.41 / x2 (`X_ORACLE_QW`, a file with the key frame's display) |
 
 Each against q0, as a share of d0 - q0. The largest names the build. L5's chroma fault (the report's C0) is on
-this path: variants y and c are checked first on Dragon Maid q130 to decode to `--recon` with sane chroma PSNR,
+this path: variants y and c are checked first on anime D q130 to decode to `--recon` with sane chroma PSNR,
 and the fault is fixed here if it shows.
 
 ## K3: the delta q, against what the product has (runs with K0; 24 + 48 encodes)
 
-The one part already known to be real, on chika and 吉村. The product has three tools that set a key frame's
+The one part already known to be real, on anime E and live A. The product has three tools that set a key frame's
 qindex: `--deltaq` (a qindex offset per superblock of reference frames; off by default, on with `--tune
 film`), `--tplq` (default 3: anchors only) and `--paq` 0.25. So:
 
@@ -81,7 +81,7 @@ film`), `--tplq` (default 3: anchors only) and `--paq` 0.25. So:
 
 | Result | Next |
 |---|---|
-| The product's own map closes 70% or more of q0 on chika and 吉村 | No new tool: `--deltaq 1` (or `--tplq 1`) as the default is gated on the product, 33 frames, 8 sources, the common bar. It was last measured before `--real-trellis`; that it is off may be the whole gap |
+| The product's own map closes 70% or more of q0 on anime E and live A | No new tool: `--deltaq 1` (or `--tplq 1`) as the default is gated on the product, 33 frames, 8 sources, the common bar. It was last measured before `--real-trellis`; that it is off may be the whole gap |
 | Under 70%, and the maps correlate under 0.5 | A design for the key frame's map from TPL as avmenc builds it (the propagation of each superblock's error through the frames that use it), with avmenc's map as the oracle target |
 | Under 70%, the maps correlate | The strength: a sweep of the map's scale in the ladder |
 
@@ -96,12 +96,12 @@ factors; this run is that design's first check at L4.
 
 ## Results (amended 2026-11-16)
 
-Measured on diag/level-gap (docs/reports/2026-11-16-level-gap-followups.md). K0 gave reading C on chika, yo
-and Angel Beats (the key frame itself holds 76 to 101% of d0 - q0), so reading A is wrong there; on Dragon
-Maid, AM and crowd_run the later frames hold 54-73% and A may still apply. K2: the key frame's own luma
+Measured on diag/level-gap (docs/reports/2026-11-16-level-gap-followups.md). K0 gave reading C on anime E, yo
+and anime F (the key frame itself holds 76 to 101% of d0 - q0), so reading A is wrong there; on anime D
+, anime B and crowd_run the later frames hold 54-73% and A may still apply. K2: the key frame's own luma
 levels (82-123%), and the trellis's weight x2 on the key frame alone closes 34 to 96% on five sources. K3: the
 product's maps do not resemble F0's (spread +-4 against a standard deviation of 11-16) and close 0-25% of q0
-on chika, yo and crowd_run: the table's second row, a map as avmenc builds it, designed after row 13's gate.
+on anime E, yo and crowd_run: the table's second row, a map as avmenc builds it, designed after row 13's gate.
 K1 measured drift and is not used.
 
 ## Runs and resources
@@ -123,7 +123,7 @@ the replay), K2 about 100 at the per-plane and per-kind sites. Two days without 
 
 ## Limits
 
-- 33 frames: one key frame a source. chika and 吉村 are the evidence; the product gate that follows any result
+- 33 frames: one key frame a source. anime E and live A are the evidence; the product gate that follows any result
   here is on 8 sources and 120 frames.
 - Reading A cannot be proved for the product from the ladder alone: K1 shows the fit's size inside the replay.
   The product's own evidence is K3's gate.

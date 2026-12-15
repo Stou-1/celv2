@@ -55,7 +55,7 @@ Exact items first: they need no BD gate, only the same bytes, and they cannot co
 | S1c | A: the 8 neighbouring offsets of a row at once (`mpsadbw`, two per 8-wide row), or 16 or 32 bytes of a row with `psadbw` where cells are side by side; following the codebase's own rule for instruction sets | exact | A down 2 to 4 times | same bytes |
 | S2 | Chroma prediction kept between the runs: the same block, reference and vector is predicted again by `w`, `q`, `l`, `p` and the first pass; a memo as the transforms have | exact | up to -8% of all CPU | same bytes |
 | S3 | A to C on the GPU: a kernel that fills the cells' SADs and returns each block's least. Only if S1 leaves `full_search()` above about 15% of all CPU | exact if it returns the same integers | large on paper; **not estimated here**: step 0 of its own (one kernel, one superblock, its integers compared with the CPU's, its time measured) before any design | same bytes at share 0 and 8, slang 2026.19 |
-| S4 | The search made smaller: the reach 64 to 48 or 32; fewer references (those the first pass's best blocks used); a coarse pass on every second pel, then +-1 | **not exact** | 2 to 4 times on what is left of A | BD within 0.1% of the default at 33 frames, then 120; SSIMULACRA2 no worse; Dragon Maid and Angel Beats by source |
+| S4 | The search made smaller: the reach 64 to 48 or 32; fewer references (those the first pass's best blocks used); a coarse pass on every second pel, then +-1 | **not exact** | 2 to 4 times on what is left of A | BD within 0.1% of the default at 33 frames, then 120; SSIMULACRA2 no worse; anime D and anime F by source |
 | S5 | `q` and `p`: their chroma is 60% of them; after S2, what is left. Kind `l` with one weight | not exact (one weight), exact (the rest) | 1 to 3% each | as S4 or same bytes |
 
 Dropped from the list by the profile: early ends in `trial_64()` (1.5% in all), the GPU's slots for the
@@ -67,7 +67,7 @@ item.
 
 ## How each item is judged
 
-- **Same bytes**: the default's md5 on S1, g_air, g_yo (33 frames, q130, `--refs 7`) and Dragon Maid q190,
+- **Same bytes**: the default's md5 on S1, g_aa, g_yo (33 frames, q130, `--refs 7`) and anime D q190,
   at share 0 and 8 and `--workers` 1 / 2 / auto, equal to the head's. No BD run.
 - **Its saving**: the stage's CPU seconds from the profile build, before and after, on the same clip with
   the same affinity. This is CPU time of a stage and may be taken beside other jobs. It is reported as

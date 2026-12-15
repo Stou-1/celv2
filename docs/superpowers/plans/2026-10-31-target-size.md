@@ -45,9 +45,9 @@
 **Interfaces:**
 - Produces: `--pass 1` が既定で切るオプションの一覧（Task 4 が使う）。
 
-- [ ] **Step 1:** アニメ 4 本の混在区間 600 フレーム（AM 0 s、Angel Beats 155.36 s、AIR 54.45 s、
-  Dragon Maid 64.73 s）と吉村 120 フレームを、q150 で次の 4 通りに符号化する: 本番
-  （`--tune animation --preset max`、吉村は `--tune film --preset max`）、本番＋`--gop-trial 0
+- [ ] **Step 1:** アニメ 4 本の混在区間 600 フレーム（anime B 0 s、anime F 155.36 s、anime A 54.45 s、
+  anime D 64.73 s）とlive A 120 フレームを、q150 で次の 4 通りに符号化する: 本番
+  （`--tune animation --preset max`、live Aは `--tune film --preset max`）、本番＋`--gop-trial 0
   --deblock-search 0`、それに `--rd-pass 0` を足したもの、さらに `--refs 4` を足したもの。
 - [ ] **Step 2:** 120 フレームずつの区間ごとに「本番のバイト数 ÷ 候補のバイト数」を出し、素材ごとの
   最大 ÷ 最小と、候補の時間を表にする。

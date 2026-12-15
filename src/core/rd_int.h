@@ -26,7 +26,7 @@ inline int64_t bits512(double bits) { return static_cast<int64_t>(bits * 512 + (
 // DCT's times it; Encoder::luma_scale(): 1 over the inverse transform's DC gain) against AVM's matrices' row norms,
 // which are off by up to 1% a pass on AC rows and 0.6% in all on 2:1 sizes, with the sqrt(2) of 2:1 sizes in it.
 // Made on the CPU (gains_of()), uploaded as a table to a GPU. AVM's own gains, and rounding again after AVM's sqrt(2)
-// step, cost 0.3-1.4% BD-rate on AIR, AM and chika (global PSNR-Y).
+// step, cost 0.3-1.4% BD-rate on anime A, anime B and anime E (global PSNR-Y).
 struct Gains {
   alignas(32) int g14[1024];
 };

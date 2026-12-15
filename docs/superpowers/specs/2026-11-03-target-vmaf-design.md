@@ -39,18 +39,18 @@ next to 「サイズ指定（MB）」; the two exclude each other.
 - Tests: `CELV2_TEST_VMAF=c,d[,odd]` replaces ffmpeg with VMAF 100 - c x 2^(q / d) (+ odd on odd
   chunks).
 
-## Why these choices (AM / Dragon Maid / 吉村, 120 frames 1080p, V = 93)
+## Why these choices (anime B / anime D / live A, 120 frames 1080p, V = 93)
 
 | Probe | Each scene's VMAF | Time against one `--qindex` |
 |---|---|---|
-| Every 2nd frame (48 at most), pass 1's settings | 92.3-95.0; one Dragon Maid scene 89.9 | about 2-3x |
+| Every 2nd frame (48 at most), pass 1's settings | 92.3-95.0; one anime D scene 89.9 | about 2-3x |
 | Every 4th frame (24 at most) | 91.4-91.7 | |
 | Runs of 8 or 16 frames from keyframes | 92.9-94.7 | |
 | First 96 frames whole, 8x8 tiles, RD pass on | 93.13-93.24 | about 5x |
 | Whole chunk (128 at most) with the run's settings, the pick's probe kept | **93.00-93.23** | **3.4-4x** |
 
 - Skipping frames makes each coded frame cost more bits at the same qindex (the gaps predict worse), so
-  a strided probe overrates the qindex: Dragon Maid frames 0-72 at qindex 172 gave VMAF 89.9 coded
+  a strided probe overrates the qindex: anime D frames 0-72 at qindex 172 gave VMAF 89.9 coded
   whole and 94.9 every 2nd frame.
 - Pass 1's settings (`--rd-pass 0`) score about 1.8 lower than the real pass at the same qindex; 8x8
   tiles change nothing in VMAF but are slower than the reuse.
