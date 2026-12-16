@@ -7,6 +7,7 @@
 - `--preset fast` (GUI 「速い」): 1080p in 0.85-0.92x v0.3.0's time, about 5.4% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources)
 - Default vs v0.3.0: about 12.7% smaller at equal PSNR-YUV (BD-rate, 120 frames, 8 sources), about 3.4-4.7x v0.3.0's time
 - Against SVT-AV1 preset 0, CelV2's default is still 17.2% larger at equal PSNR-YUV
+- These BD-rates were measured with `--refs 7`, which the GUI and the AviUtl2 plugin use; the command line defaults to `--refs 4`
 - Decoders that play CelV2 output: AVM's avmdec, dav2d (upstream main 6eaca3c or later; some `--preset fast` streams decode with wrong chroma in dav2d, avmdec is correct)
 - Code: 100% AI-written by Anthropic's Claude (Claude Code); third-party code (AVM and others) keeps its own authors
 
