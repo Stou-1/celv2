@@ -63,11 +63,30 @@ building from source. [gui/README_ja.txt](gui/README_ja.txt) (Japanese) says how
 
 It still needs more bits than the best AV1 encoders. On the project's eight 1080p test clips (120 frames, qindex 100
 to 190), the default of v0.4.0 needs on average 17.2% more bits than SVT-AV1 preset 0 for the same PSNR-YUV (6:1:1,
-both at 10 bits). v0.4.1 compresses the same. The default takes 3.4 to 4.7 times as long as v0.3.0; `--preset fast`
+both at 10 bits). v0.4.1 compresses the same. These figures were measured with `--refs 7`, which the GUI and the
+AviUtl2 plugin use; the command line defaults to `--refs 4`. The default takes 3.4 to 4.7 times as long as v0.3.0; `--preset fast`
 takes 0.85 to 0.92 times v0.3.0's time at 1080p, with files about 8% larger than the default's. See docs/design for the
 measurements behind each choice. The clips named there, "anime A" to "anime F" and "live A" ("live action" in the older
 documents), are private and not distributed; tables and scripts also use the short codes aa, am, md, ck and ab for
 anime A, B, D, E and F, and yo for live A. The Xiph clips crowd_run, park_joy and ducks_take_off are public.
+
+### Under AOM CTC v9.0 conditions (provisional)
+
+v0.4.1 with `--refs 7` on 4 of the 19 clips of class A2 (1080p), Random Access, 130 frames, 10 bits, qindex 110 to 235.
+The figures are BD-rates for the CTC's PSNR-YUV (14:1:1); plus means CelV2 needs more bits.
+
+| Clip | against AVM v13.0.0 | against libaom 3.12.0, CTC settings | against libaom 3.12.0, "unconstrained" |
+|---|---|---|---|
+| Skater227 | +75.9% | +8.4% | +20.8% |
+| RitualDance | +69.5% | +17.4% | +25.3% |
+| PedestrianArea | +76.7% | +28.5% | +44.8% |
+| MeridianTalk | +92.0% | +23.4% | +41.8% |
+| **Mean of the 4** | **+78.5%** | **+19.4%** | **+33.2%** |
+
+The AVM and libaom rows are the published ones in the AVM repository (`tools/convexhull_framework/ctc_result`); they were
+not encoded here. CelV2 keeps its own bit allocation (a temporal dependency model and per-block qindex), which the CTC
+settings turn off for the other two; "unconstrained" is libaom with its own turned on. All 24 streams decode bit-exactly
+with AVM v1.0.0's avmdec. Four clips are not the whole test set, so the means will move.
 
 ## Requirements (Windows)
 
